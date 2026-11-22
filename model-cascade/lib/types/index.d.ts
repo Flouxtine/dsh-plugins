@@ -11,9 +11,13 @@ export interface ModelTarget {
 
 export interface ModelCascadeSettings {
   enabled: boolean;
+  mode: 'route' | 'plan';
+  planReview: boolean;
   decision: ModelTarget;
   complex: ModelTarget;
   simple: ModelTarget;
+  strategy: ModelTarget;
+  executor: ModelTarget;
 }
 
 export interface ModelCascadeRun {
@@ -21,18 +25,45 @@ export interface ModelCascadeRun {
   createdAt: number;
   prompt: string;
   enabled: boolean;
-  route: 'simple' | 'complex' | 'error';
+  mode: 'route' | 'plan';
+  route: 'simple' | 'complex' | 'plan' | 'error';
   reason: string;
   decisionText: string;
   decisionProvider: string;
   decisionModel: string;
+  strategyText: string;
+  strategyProvider: string;
+  strategyModel: string;
+  reviewText: string;
+  reviewVerdict: '' | 'pass' | 'revise';
+  reviewFeedback: string;
   executorProvider: string;
   executorModel: string;
   answer: string;
+  revised: boolean;
   usage: Record<string, number> | null;
   decisionUsage: Record<string, number> | null;
+  strategyUsage: Record<string, number> | null;
+  reviewUsage: Record<string, number> | null;
+  revisionUsage: Record<string, number> | null;
   durationMs: number;
+  decisionDurationMs: number;
+  strategyDurationMs: number;
+  reviewDurationMs: number;
+  revisionDurationMs: number;
+  executionDurationMs: number;
   error: string;
+}
+
+export interface ModelCascadeStats {
+  runs: number;
+  simple: number;
+  complex: number;
+  plan: number;
+  tokens: number;
+  decisionTokens: number;
+  avgDurationMs: number;
+  simpleShare: number;
 }
 
 export interface PluginContext {

@@ -1,10 +1,15 @@
 /**
  * Host half of the Model Cascade bundle.
  *
- * Runs a two-stage model cascade: a strong "decision" model classifies the
- * task, then either the small "simple" model or the strong "complex" model
- * executes it. The panel reads state and triggers runs through the HTTP routes
- * below.
+ * Two cascade modes share this host:
+ *
+ * - Route mode — a strong "decision" model classifies the task, then either
+ *   the small "simple" model or the strong "complex" model executes it.
+ * - Plan mode — the "strategy" model writes a task-adaptive plan and the
+ *   "executor" model carries it out; an optional review round lets the
+ *   strategy model judge the draft and order exactly one revision.
+ *
+ * The panel reads state and triggers runs through the HTTP routes below.
  *
  * The cascade is an explicit run requested from the panel. It deliberately does
  * not intercept the agent loop: DeepSeek Harness freezes every agent-loop
@@ -30,18 +35,25 @@ const MAX_PROMPT_CHARS = 20000;
 const MAX_BODY_BYTES = 64 * 1024;
 const TARGET_MAX_CHARS = 200;
 const DECISION_MAX_TOKENS = 240;
+const STRATEGY_MAX_TOKENS = 1000;
+const REVIEW_MAX_TOKENS = 400;
 const EXECUTION_MAX_TOKENS = 8192;
 const ANSWER_MAX_CHARS = 20000;
 const DECISION_TEXT_MAX_CHARS = 2000;
+const STRATEGY_TEXT_MAX_CHARS = 6000;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 const RUN_WINDOW_MS = 60 * 1000;
 const MAX_RUNS_PER_WINDOW = 20;
 
 const DEFAULT_SETTINGS = {
   enabled: true,
+  mode: 'route',
+  planReview: false,
   decision: { provider: '', model: '' },
   complex: { provider: '', model: '' },
   simple: { provider: '', model: '' },
+  strategy: { provider: '', model: '' },
+  executor: { provider: '', model: '' },
 };
 
 const DECISION_SYSTEM = [
@@ -58,6 +70,49 @@ const DECISION_SYSTEM = [
   'Choose "complex" when the task needs reasoning, code, multi-step planning, judgement under',
   'ambiguity, specialised knowledge, or careful instruction following.',
   'When in doubt choose "complex".',
+].join('\n');
+
+/**
+ * Plan mode mirrors the market's "prompt chaining" / planner-executor pattern:
+ * one model writes the intermediate artifact (outline, spec, or step plan),
+ * the next model executes from it. The strategy must be task-adaptive — a
+ * fixed template would defeat the point — but bounded, so the stage stays fast.
+ */
+const STRATEGY_SYSTEM = [
+  'You are the strategy stage of a two-stage model cascade.',
+  'A cheaper executor model will carry out the task after you, following your strategy: it fixes the approach, the order of work, and the output format.',
+  'Write the strategy the task actually needs — an outline for a document, a spec for code, a step plan for a procedure — not a fixed template.',
+  '',
+  'Rules:',
+  '- Open with one line starting "Goal:" that states the deliverable.',
+  '- Then the strategy itself: numbered steps or a short outline, whatever fits.',
+  '- Name the constraints or pitfalls that matter, if any.',
+  '- End with one line starting "Output:" describing the exact output format.',
+  '- Stay under 200 words. No filler, no restating the task, no code fence.',
+].join('\n');
+
+const EXECUTE_WITH_PLAN_SYSTEM = [
+  'You are the execution stage of a two-stage model cascade.',
+  'The task arrives together with a strategy written by an upstream planning model.',
+  'Follow the strategy: it fixes the approach, the order of the steps, and the output format.',
+  'If the strategy conflicts with the task itself, the task wins.',
+].join('\n');
+
+/**
+ * Optional evaluator-optimizer round: the same model that wrote the strategy
+ * reviews the executor's draft against it and can order one revision.
+ */
+const REVIEW_SYSTEM = [
+  'You are the review stage of a two-stage model cascade.',
+  'You wrote the strategy for the task below; an executor model has now produced a draft answer.',
+  'Check whether the draft satisfies the task and follows your strategy.',
+  '',
+  'Answer with ONLY a JSON object and nothing else. No markdown, no code fence.',
+  '{"pass":true}',
+  'or',
+  '{"pass":false,"feedback":"one or two short sentences naming what to fix"}',
+  '',
+  'Judge substance, not style. If the draft does the job, pass it.',
 ].join('\n');
 
 /** Required for the HTTP routes; the Client half never runs without the Web server. */
@@ -164,9 +219,14 @@ function sanitizeSettings(value) {
   const source = value === null || typeof value !== 'object' || Array.isArray(value) ? {} : value;
   return {
     enabled: typeof source.enabled === 'boolean' ? source.enabled : true,
+    // Unknown or missing modes keep the original route behaviour.
+    mode: source.mode === 'plan' ? 'plan' : 'route',
+    planReview: typeof source.planReview === 'boolean' ? source.planReview : false,
     decision: sanitizeTarget(source.decision),
     complex: sanitizeTarget(source.complex),
     simple: sanitizeTarget(source.simple),
+    strategy: sanitizeTarget(source.strategy),
+    executor: sanitizeTarget(source.executor),
   };
 }
 
@@ -276,6 +336,62 @@ function parseDecision(text) {
   }
 }
 
+/**
+ * Model output is embedded in a downstream prompt inside <task>/<strategy>/
+ * <draft>/<feedback> delimiters, so anything that looks like one of those tags
+ * is stripped first: model output must not be able to forge a second section.
+ */
+function stripDelimiters(text) {
+  return text.replace(/<\/?(?:task|strategy|draft|feedback)>/gi, '');
+}
+
+/** Compose the executor prompt: the task plus the upstream strategy, fenced. */
+function composePlanPrompt(task, strategy) {
+  const lines = ['<task>', stripDelimiters(task), '</task>'];
+  if (strategy !== '') {
+    lines.push('', '<strategy>', stripDelimiters(strategy), '</strategy>', '', 'Execute the task by following the strategy.');
+  }
+  return lines.join('\n');
+}
+
+/** Compose the reviewer prompt: task, strategy, and the draft to judge. */
+function composeReviewPrompt(task, strategy, draft) {
+  return [
+    '<task>', stripDelimiters(task), '</task>',
+    '', '<strategy>', stripDelimiters(strategy), '</strategy>',
+    '', '<draft>', stripDelimiters(draft), '</draft>',
+    '', 'Review the draft.',
+  ].join('\n');
+}
+
+/** Compose the revision prompt: the executor revises its own draft once. */
+function composeRevisionPrompt(task, strategy, draft, feedback) {
+  return [
+    '<task>', stripDelimiters(task), '</task>',
+    '', '<strategy>', stripDelimiters(strategy), '</strategy>',
+    '', '<draft>', stripDelimiters(draft), '</draft>',
+    '', '<feedback>', stripDelimiters(feedback), '</feedback>',
+    '', 'Revise the draft to address the feedback while following the strategy.',
+  ].join('\n');
+}
+
+/** Read the pass verdict and feedback out of the reviewer's reply, or null. */
+function parseReview(text) {
+  const match = /\{[\s\S]*\}/.exec(text);
+  if (match === null) return null;
+  try {
+    const parsed = JSON.parse(match[0]);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (typeof parsed.pass !== 'boolean') return null;
+    return {
+      pass: parsed.pass,
+      feedback: typeof parsed.feedback === 'string' ? parsed.feedback.trim().slice(0, 400) : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function apply(ctx) {
   const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
   let settings = sanitizeSettings(readJson(SETTINGS_PATH, DEFAULT_SETTINGS));
@@ -289,15 +405,28 @@ export function apply(ctx) {
   const stats = () => {
     let simple = 0;
     let complex = 0;
+    let plan = 0;
     let tokens = 0;
     let decisionTokens = 0;
+    let durationMs = 0;
     for (const run of history) {
       if (run.route === 'simple') simple += 1;
       else if (run.route === 'complex') complex += 1;
-      tokens += totalTokens(run.usage);
-      decisionTokens += totalTokens(run.decisionUsage);
+      else if (run.route === 'plan') plan += 1;
+      tokens += totalTokens(run.usage) + totalTokens(run.revisionUsage);
+      decisionTokens += totalTokens(run.decisionUsage) + totalTokens(run.strategyUsage) + totalTokens(run.reviewUsage);
+      if (Number.isFinite(run.durationMs)) durationMs += run.durationMs;
     }
-    return { runs: history.length, simple, complex, tokens, decisionTokens };
+    return {
+      runs: history.length,
+      simple,
+      complex,
+      plan,
+      tokens,
+      decisionTokens,
+      avgDurationMs: history.length > 0 ? Math.round(durationMs / history.length) : 0,
+      simpleShare: simple + complex > 0 ? simple / (simple + complex) : 0,
+    };
   };
 
   /** The list only needs enough to draw a row; full answers stay in the run record. */
@@ -323,52 +452,146 @@ export function apply(ctx) {
       createdAt: startedAt,
       prompt: prompt.slice(0, MAX_PROMPT_CHARS),
       enabled: settings.enabled,
+      mode: settings.mode,
       route: 'complex',
       reason: '',
       decisionText: '',
       decisionProvider: '',
       decisionModel: '',
+      strategyText: '',
+      strategyProvider: '',
+      strategyModel: '',
+      reviewText: '',
+      reviewVerdict: '',
+      reviewFeedback: '',
       executorProvider: '',
       executorModel: '',
       answer: '',
+      revised: false,
       usage: null,
       decisionUsage: null,
+      strategyUsage: null,
+      reviewUsage: null,
+      revisionUsage: null,
       durationMs: 0,
+      decisionDurationMs: 0,
+      strategyDurationMs: 0,
+      reviewDurationMs: 0,
+      revisionDurationMs: 0,
+      executionDurationMs: 0,
       error: '',
     };
     try {
       if (llm === undefined) throw new Error('the LLM service is unavailable in this profile');
-      let target = settings.complex;
-      if (settings.enabled) {
-        if (!isTarget(settings.decision)) throw new Error('configure the decision model first');
-        const decision = await callModel(llm, settings.decision, {
-          system: DECISION_SYSTEM,
+      if (settings.mode === 'plan') {
+        // Plan mode: a relay, not a branch. The strategy model thinks first,
+        // and the executor receives the task together with that strategy.
+        if (!isTarget(settings.strategy)) throw new Error('configure the strategy model first');
+        if (!isTarget(settings.executor)) throw new Error('configure the executor model first');
+        const strategyStart = Date.now();
+        const strategy = await callModel(llm, settings.strategy, {
+          system: STRATEGY_SYSTEM,
           prompt: record.prompt,
-          maxTokens: DECISION_MAX_TOKENS,
+          maxTokens: STRATEGY_MAX_TOKENS,
           signal,
         });
-        record.decisionText = decision.text.slice(0, DECISION_TEXT_MAX_CHARS);
-        record.decisionUsage = decision.usage;
-        record.decisionProvider = settings.decision.provider;
-        record.decisionModel = settings.decision.model;
-        const parsed = parseDecision(decision.text);
-        // Fail closed: an unreadable decision keeps the strong model.
-        record.route = parsed === null ? 'complex' : parsed.route;
-        record.reason = parsed === null ? 'decision unparsed; kept the strong model' : parsed.reason;
-        target = record.route === 'simple' ? settings.simple : settings.complex;
+        record.strategyDurationMs = Date.now() - strategyStart;
+        record.strategyText = strategy.text.slice(0, STRATEGY_TEXT_MAX_CHARS);
+        record.strategyUsage = strategy.usage;
+        record.strategyProvider = settings.strategy.provider;
+        record.strategyModel = settings.strategy.model;
+        const strategyText = strategy.text.trim().slice(0, STRATEGY_TEXT_MAX_CHARS);
+        if (strategyText === '') record.reason = 'strategy empty; executed the task directly';
+        const executionStart = Date.now();
+        const answer = await callModel(llm, settings.executor, {
+          system: EXECUTE_WITH_PLAN_SYSTEM,
+          prompt: composePlanPrompt(record.prompt, strategyText),
+          maxTokens: EXECUTION_MAX_TOKENS,
+          signal,
+        });
+        record.executionDurationMs = Date.now() - executionStart;
+        record.route = 'plan';
+        record.executorProvider = settings.executor.provider;
+        record.executorModel = settings.executor.model;
+        record.answer = answer.text.slice(0, ANSWER_MAX_CHARS);
+        record.usage = answer.usage;
+        // Evaluator-optimizer round: the strategy model judges the draft and
+        // can order exactly one revision. An unparseable review passes, so a
+        // broken review never burns extra model calls.
+        if (settings.planReview && record.answer !== '') {
+          const reviewStart = Date.now();
+          const review = await callModel(llm, settings.strategy, {
+            system: REVIEW_SYSTEM,
+            prompt: composeReviewPrompt(record.prompt, strategyText, record.answer),
+            maxTokens: REVIEW_MAX_TOKENS,
+            signal,
+          });
+          record.reviewDurationMs = Date.now() - reviewStart;
+          record.reviewText = review.text.slice(0, DECISION_TEXT_MAX_CHARS);
+          record.reviewUsage = review.usage;
+          const verdict = parseReview(review.text);
+          if (verdict === null) {
+            record.reviewVerdict = 'pass';
+            record.reason = 'review unparsed; kept the draft';
+          } else if (verdict.pass || verdict.feedback === '') {
+            // A fail without feedback has nothing to revise against, so it
+            // passes; this also keeps the invariant: verdict "revise" always
+            // means a revision actually happened.
+            record.reviewVerdict = 'pass';
+            if (!verdict.pass) record.reason = 'review failed without feedback; kept the draft';
+          } else {
+            record.reviewVerdict = 'revise';
+            record.reviewFeedback = verdict.feedback;
+            const revisionStart = Date.now();
+            const revision = await callModel(llm, settings.executor, {
+              system: EXECUTE_WITH_PLAN_SYSTEM,
+              prompt: composeRevisionPrompt(record.prompt, strategyText, record.answer, verdict.feedback),
+              maxTokens: EXECUTION_MAX_TOKENS,
+              signal,
+            });
+            record.revisionDurationMs = Date.now() - revisionStart;
+            record.revised = true;
+            record.answer = revision.text.slice(0, ANSWER_MAX_CHARS);
+            record.revisionUsage = revision.usage;
+          }
+        }
+      } else {
+        let target = settings.complex;
+        if (settings.enabled) {
+          if (!isTarget(settings.decision)) throw new Error('configure the decision model first');
+          const decisionStart = Date.now();
+          const decision = await callModel(llm, settings.decision, {
+            system: DECISION_SYSTEM,
+            prompt: record.prompt,
+            maxTokens: DECISION_MAX_TOKENS,
+            signal,
+          });
+          record.decisionDurationMs = Date.now() - decisionStart;
+          record.decisionText = decision.text.slice(0, DECISION_TEXT_MAX_CHARS);
+          record.decisionUsage = decision.usage;
+          record.decisionProvider = settings.decision.provider;
+          record.decisionModel = settings.decision.model;
+          const parsed = parseDecision(decision.text);
+          // Fail closed: an unreadable decision keeps the strong model.
+          record.route = parsed === null ? 'complex' : parsed.route;
+          record.reason = parsed === null ? 'decision unparsed; kept the strong model' : parsed.reason;
+          target = record.route === 'simple' ? settings.simple : settings.complex;
+        }
+        if (!isTarget(target)) {
+          throw new Error(record.route === 'simple' ? 'configure the simple model first' : 'configure the complex model first');
+        }
+        const executionStart = Date.now();
+        const answer = await callModel(llm, target, {
+          prompt: record.prompt,
+          maxTokens: EXECUTION_MAX_TOKENS,
+          signal,
+        });
+        record.executionDurationMs = Date.now() - executionStart;
+        record.executorProvider = target.provider;
+        record.executorModel = target.model;
+        record.answer = answer.text.slice(0, ANSWER_MAX_CHARS);
+        record.usage = answer.usage;
       }
-      if (!isTarget(target)) {
-        throw new Error(record.route === 'simple' ? 'configure the simple model first' : 'configure the complex model first');
-      }
-      const answer = await callModel(llm, target, {
-        prompt: record.prompt,
-        maxTokens: EXECUTION_MAX_TOKENS,
-        signal,
-      });
-      record.executorProvider = target.provider;
-      record.executorModel = target.model;
-      record.answer = answer.text.slice(0, ANSWER_MAX_CHARS);
-      record.usage = answer.usage;
     } catch (error) {
       record.route = 'error';
       record.error = signal !== undefined && signal.aborted
@@ -476,6 +699,57 @@ export function apply(ctx) {
           settings = sanitizeSettings(parsed);
           saveSettings();
           writeResponse(res, 200, { ok: true, settings });
+        } catch (error) {
+          const message = error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500);
+          writeResponse(res, message === 'payload-too-large' ? 413 : 200, { ok: false, error: message });
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: `${API}/run-detail`,
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET' });
+          res.end();
+          return;
+        }
+        if (!isSameOrigin(req)) {
+          writeResponse(res, 403, { ok: false, error: 'forbidden' });
+          return;
+        }
+        let id = '';
+        try {
+          id = new URL(req.url, 'http://localhost').searchParams.get('id') || '';
+        } catch {
+          id = '';
+        }
+        const run = id === '' ? undefined : history.find((entry) => entry.id === id);
+        if (run === undefined) {
+          writeResponse(res, 404, { ok: false, error: 'not-found' });
+          return;
+        }
+        writeResponse(res, 200, { ok: true, run });
+      },
+    },
+    {
+      kind: 'exact',
+      path: `${API}/clear-history`,
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          res.writeHead(405, { allow: 'POST' });
+          res.end();
+          return;
+        }
+        if (!isSameOrigin(req) || !isJsonBody(req)) {
+          writeResponse(res, 403, { ok: false, error: 'forbidden' });
+          return;
+        }
+        try {
+          await readBody(req);
+          history = [];
+          saveHistory();
+          writeResponse(res, 200, { ok: true, stats: stats() });
         } catch (error) {
           const message = error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500);
           writeResponse(res, message === 'payload-too-large' ? 413 : 200, { ok: false, error: message });

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Model Cascade",
-    "description": "A two-stage model flow: a strong model decides the route, then a small or strong model executes."
+    "description": "Two cascade modes: a strong model routes each task to a small or strong executor, or one model plans the strategy and the next model executes it — with an optional review round."
   }
 }

@@ -12,9 +12,13 @@ window.__ModuleLoader__.load({
 
     const DEFAULT_SETTINGS = {
       enabled: true,
+      mode: 'route',
+      planReview: false,
       decision: { provider: '', model: '' },
       complex: { provider: '', model: '' },
       simple: { provider: '', model: '' },
+      strategy: { provider: '', model: '' },
+      executor: { provider: '', model: '' },
     };
 
     const CSS = `
@@ -77,32 +81,83 @@ window.__ModuleLoader__.load({
 .mc-statValue { font-size: 17px; font-weight: 650; line-height: 23px; }
 .mc-statLabel { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary); }
 .mc-history { display: flex; flex-direction: column; gap: 4px; }
-.mc-historyRow { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; }
+.mc-historyRow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: none; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mc-historyRow:hover { background: var(--dsw-alias-bg-layer-2); }
+.mc-historyRow:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.mc-historyActive { background: var(--dsw-alias-bg-layer-2); box-shadow: inset 2px 0 0 var(--dsw-alias-brand-primary); }
+.mc-cardHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 11px; }
+.mc-cardHead .mc-cardTitle { margin: 0; }
+.mc-linkButton { border: none; border-radius: 6px; background: none; padding: 2px 5px; font: inherit; font-size: 11.5px; line-height: 17px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.mc-linkButton:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
+.mc-linkButton:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.mc-linkButtonArmed { color: var(--dsw-alias-state-error-primary); }
+.mc-secondaryButton { border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; font-weight: 500; line-height: 20px; padding: 8px 14px; cursor: pointer; }
+.mc-secondaryButton:hover { background: var(--dsw-alias-bg-layer-2); }
+.mc-secondaryButton:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.mc-secondaryButton:disabled { opacity: 0.5; cursor: default; }
+.mc-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.mc-timings { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 11.5px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+.mc-promptText { margin: 0 0 10px; padding: 9px 11px; border-radius: 9px; border: 1px dashed var(--dsw-alias-border-l2); font-size: 12.5px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow-y: auto; }
 .mc-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .mc-dotSimple { background: var(--dsw-alias-state-success-primary); }
 .mc-dotComplex { background: var(--dsw-alias-brand-primary); }
 .mc-dotError { background: var(--dsw-alias-state-error-primary); }
 .mc-historyPrompt { flex: 1 1 auto; min-width: 0; font-size: 12.5px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-historyTime { flex: none; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+.mc-headerActions { display: flex; flex-direction: column; align-items: flex-end; gap: 9px; flex: none; }
+.mc-modeSwitch { display: inline-flex; border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; overflow: hidden; }
+.mc-modeButton { border: none; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 550; line-height: 17px; padding: 5px 11px; cursor: pointer; }
+.mc-modeButton + .mc-modeButton { border-left: 1px solid var(--dsw-alias-border-l2); }
+.mc-modeButton:hover { color: var(--dsw-alias-label-primary); }
+.mc-modeButton:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.mc-modeActive { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.mc-nodeActivePlan { border-color: var(--dsw-alias-state-warn-primary); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 13%, transparent); }
+.mc-badgePlan { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent); color: var(--dsw-alias-state-warn-primary); }
+.mc-dotPlan { background: var(--dsw-alias-state-warn-primary); }
+.mc-switchRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 11px; }
+.mc-switchRowLabel { font-size: 12.5px; line-height: 18px; }
+.mc-switchRowHint { display: block; font-size: 11.5px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+.mc-reviewVerdict { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 11.5px; font-weight: 550; line-height: 17px; }
+.mc-reviewPass { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent); color: var(--dsw-alias-state-success-primary); }
+.mc-reviewRevise { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent); color: var(--dsw-alias-state-warn-primary); }
 `;
 
     const dictionaries = {
       en: {
         panel: 'Model Cascade',
         subtitle: 'A strong model decides the route, then a small or strong model executes the task.',
+        subtitlePlan: 'One model thinks fast and writes the strategy; the next model executes it.',
+        mode: 'Cascade mode',
+        modeRoute: 'Route',
+        modePlan: 'Plan → execute',
         toggleRouting: 'Enable routing',
         flowTitle: 'Cascade',
+        flowTitlePlan: 'Pipeline',
         router: 'Router',
         routerSub: 'reads the decision',
+        task: 'Task',
         decision: 'Decision model',
         complex: 'Complex model',
         simple: 'Simple model',
+        strategy: 'Strategy model',
+        executor: 'Executor model',
+        strategySub: 'thinks fast, writes the plan',
+        executorSub: 'executes the plan',
+        reviewToggle: 'Review & revise',
+        reviewHint: 'After execution, the strategy model reviews the draft and can order one revision.',
+        reviewStage: 'review',
+        revisionStage: 'revision',
+        reviewSub: 'reviews the draft, can order one revision',
+        reviewPassed: 'passed review',
+        reviewRevised: 'revised after review',
+        reviewFeedback: 'Review feedback',
+        rawReview: 'Raw review',
         model: 'model',
         unset: 'Not set',
         noProviders: 'No providers available',
         modelsTitle: 'Models',
         configureHint: 'The decision model classifies each task; the complex and simple models do the work.',
+        configureHintPlan: 'The strategy model writes a quick plan; the executor model follows it. Both stages always run.',
         runTitle: 'Run a task',
         promptPlaceholder: 'Describe the task…',
         run: 'Run cascade',
@@ -112,20 +167,38 @@ window.__ModuleLoader__.load({
         routeSimple: 'simple',
         routeComplex: 'complex',
         routeError: 'error',
+        routePlan: 'plan',
         reason: 'Reason',
         duration: 'Duration',
         usage: 'Tokens',
-        decisionTokens: 'decision tokens',
+        planningTokens: 'planning tokens',
         statsTitle: 'Stats',
         runs: 'Runs',
         simpleRuns: 'Routed simple',
         complexRuns: 'Routed complex',
+        planRuns: 'Plan-executed',
         tokens: 'Execution tokens',
         historyTitle: 'History',
         emptyHistory: 'No runs yet. Run a task to see the cascade.',
         loading: 'Loading…',
         rawDecision: 'Raw decision',
+        rawStrategy: 'Raw strategy',
+        strategyStage: 'strategy',
         saved: 'Settings saved.',
+        cancel: 'Cancel',
+        detailTitle: 'Run detail',
+        close: 'Close',
+        again: 'Run again',
+        detailLoading: 'Loading run…',
+        noAnswer: 'No answer text.',
+        decisionStage: 'decision',
+        executionStage: 'execution',
+        totalStage: 'total',
+        avgDuration: 'Avg duration',
+        simpleShare: 'Simple share',
+        clearHistory: 'Clear',
+        clearArmed: 'Click again to clear',
+        cleared: 'History cleared.',
         llmUnavailable: 'The LLM service is unavailable in this profile.',
         justNow: 'just now',
         minutesAgo: '{count} min ago',
@@ -135,18 +208,38 @@ window.__ModuleLoader__.load({
       zh: {
         panel: '模型级联',
         subtitle: '强模型决定路线，再由小模型或强模型执行任务。',
+        subtitlePlan: '一个模型快速思考产出策略，下一级模型按策略执行。',
+        mode: '级联模式',
+        modeRoute: '路由',
+        modePlan: '策略 → 执行',
         toggleRouting: '启用路由',
         flowTitle: '级联流程',
+        flowTitlePlan: '流水线',
         router: '路由器',
         routerSub: '读取决策结果',
+        task: '任务',
         decision: '决策模型',
         complex: '复杂模型',
         simple: '简单模型',
+        strategy: '策略模型',
+        executor: '执行模型',
+        strategySub: '快速思考，产出策略',
+        executorSub: '按策略执行',
+        reviewToggle: '审校并修订',
+        reviewHint: '执行完成后，策略模型审校草稿，不通过时触发一轮修订。',
+        reviewStage: '审校',
+        revisionStage: '修订',
+        reviewSub: '审校草稿，可触发一轮修订',
+        reviewPassed: '审校通过',
+        reviewRevised: '已按审校修订',
+        reviewFeedback: '审校意见',
+        rawReview: '原始审校',
         model: '模型',
         unset: '未设置',
         noProviders: '没有可用提供商',
         modelsTitle: '模型',
         configureHint: '决策模型负责给任务分类，复杂模型与简单模型负责执行。',
+        configureHintPlan: '策略模型快速给出执行策略，执行模型据此完成任务。两个阶段始终运行。',
         runTitle: '运行任务',
         promptPlaceholder: '描述任务…',
         run: '运行级联',
@@ -156,20 +249,38 @@ window.__ModuleLoader__.load({
         routeSimple: '简单',
         routeComplex: '复杂',
         routeError: '错误',
+        routePlan: '策略',
         reason: '原因',
         duration: '耗时',
         usage: 'Token 数',
-        decisionTokens: '决策 Token',
+        planningTokens: '规划 Token',
         statsTitle: '统计',
         runs: '运行次数',
         simpleRuns: '走简单路线',
         complexRuns: '走复杂路线',
+        planRuns: '策略执行',
         tokens: '执行 Token',
         historyTitle: '历史',
         emptyHistory: '还没有运行记录。运行一个任务即可看到级联效果。',
         loading: '加载中…',
         rawDecision: '原始决策',
+        rawStrategy: '原始策略',
+        strategyStage: '策略',
         saved: '设置已保存。',
+        cancel: '取消',
+        detailTitle: '运行详情',
+        close: '关闭',
+        again: '再次运行',
+        detailLoading: '正在加载运行记录…',
+        noAnswer: '没有回答内容。',
+        decisionStage: '决策',
+        executionStage: '执行',
+        totalStage: '总计',
+        avgDuration: '平均耗时',
+        simpleShare: '简单占比',
+        clearHistory: '清空',
+        clearArmed: '再次点击确认清空',
+        cleared: '历史记录已清空。',
         llmUnavailable: '当前配置文件中没有可用的 LLM 服务。',
         justNow: '刚刚',
         minutesAgo: '{count} 分钟前',
@@ -263,6 +374,35 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    /** Plan mode draws a relay instead of a branch: task → strategy → executor (+ review). */
+    function PlanFlow({ t, settings, active }) {
+      const nodeClass = (on) => (on && active ? 'mc-node mc-nodeActivePlan' : 'mc-node');
+      return h('div', { className: 'mc-flow', 'aria-hidden': true }, [
+        h('div', { className: 'mc-node' }, [
+          h('div', { className: 'mc-nodeTitle' }, t('task')),
+        ]),
+        h('div', { className: 'mc-connector' }),
+        h('div', { className: nodeClass(true) }, [
+          h('div', { className: 'mc-nodeTitle' }, t('strategy')),
+          h('div', { className: 'mc-nodeSub' }, targetName(settings.strategy, t)),
+          h('div', { className: 'mc-nodeSub' }, t('strategySub')),
+        ]),
+        h('div', { className: 'mc-connector' }),
+        h('div', { className: nodeClass(true) }, [
+          h('div', { className: 'mc-nodeTitle' }, t('executor')),
+          h('div', { className: 'mc-nodeSub' }, targetName(settings.executor, t)),
+          h('div', { className: 'mc-nodeSub' }, t('executorSub')),
+        ]),
+        settings.planReview !== true ? null : [
+          h('div', { className: 'mc-connector', key: 'c' }),
+          h('div', { className: nodeClass(true), key: 'n' }, [
+            h('div', { className: 'mc-nodeTitle' }, t('reviewStage')),
+            h('div', { className: 'mc-nodeSub' }, t('reviewSub')),
+          ]),
+        ],
+      ]);
+    }
+
     function TargetPicker({ t, id, label, value, providers, models, onChange }) {
       const modelList = Array.isArray(models[value.provider]) ? models[value.provider] : [];
       const providerOptions = providers.length === 0
@@ -294,65 +434,121 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    function ResultCard({ t, run }) {
+    function formatSeconds(ms) {
+      return `${(Math.max(0, Number.isFinite(ms) ? ms : 0) / 1000).toFixed(1)}s`;
+    }
+
+    function ResultCard({ t, run, onAgain }) {
       const badgeClass = run.route === 'simple'
         ? 'mc-badge mc-badgeSimple'
         : run.route === 'complex'
         ? 'mc-badge mc-badgeComplex'
+        : run.route === 'plan'
+        ? 'mc-badge mc-badgePlan'
         : 'mc-badge mc-badgeError';
       const routeLabel = run.route === 'simple'
         ? t('routeSimple')
         : run.route === 'complex'
         ? t('routeComplex')
+        : run.route === 'plan'
+        ? t('routePlan')
         : t('routeError');
-      const tokens = totalTokens(run.usage);
-      const decisionTokens = totalTokens(run.decisionUsage);
+      const reviewBadge = run.reviewVerdict === 'pass'
+        ? h('span', { className: 'mc-reviewVerdict mc-reviewPass' }, t('reviewPassed'))
+        : run.reviewVerdict === 'revise'
+        ? h('span', { className: 'mc-reviewVerdict mc-reviewRevise' }, t('reviewRevised'))
+        : null;
+      // Execution tokens cover every call that produced the final answer.
+      const tokens = totalTokens(run.usage) + totalTokens(run.revisionUsage);
+      const planningTokens = totalTokens(run.decisionUsage)
+        + totalTokens(run.strategyUsage)
+        + totalTokens(run.reviewUsage);
+      const timings = [];
+      if (run.route === 'plan') {
+        if (run.strategyDurationMs > 0) timings.push(`${t('strategyStage')}: ${formatSeconds(run.strategyDurationMs)}`);
+      } else if (run.route === 'simple' || run.route === 'complex') {
+        if (run.decisionDurationMs > 0) timings.push(`${t('decisionStage')}: ${formatSeconds(run.decisionDurationMs)}`);
+      }
+      if ((run.route === 'simple' || run.route === 'complex' || run.route === 'plan') && run.executionDurationMs > 0) {
+        timings.push(`${t('executionStage')}: ${formatSeconds(run.executionDurationMs)}`);
+      }
+      if (run.reviewDurationMs > 0) timings.push(`${t('reviewStage')}: ${formatSeconds(run.reviewDurationMs)}`);
+      if (run.revised && run.revisionDurationMs > 0) timings.push(`${t('revisionStage')}: ${formatSeconds(run.revisionDurationMs)}`);
+      timings.push(`${t('totalStage')}: ${formatSeconds(run.durationMs)}`);
       return h('div', { className: 'mc-card', 'aria-live': 'polite' }, [
         h('h2', { className: 'mc-cardTitle' }, t('resultTitle')),
         h('div', { className: 'mc-resultHead' }, [
           h('span', { className: badgeClass }, routeLabel),
+          reviewBadge,
           h('span', { className: 'mc-resultMeta' }, executorLabel(run, t)),
-          h('span', { className: 'mc-resultMeta' }, `${t('duration')}: ${(run.durationMs / 1000).toFixed(1)}s`),
+          h('span', { className: 'mc-resultMeta' }, `${t('duration')}: ${formatSeconds(run.durationMs)}`),
         ]),
+        h('div', { className: 'mc-timings' }, timings.map((text, index) => h('span', { key: index }, text))),
         run.reason === '' ? null : h('p', { className: 'mc-reason' }, [
           h('span', { className: 'mc-reasonLabel' }, `${t('reason')}: `),
           run.reason,
         ]),
+        !run.reviewFeedback ? null : h('p', { className: 'mc-reason' }, [
+          h('span', { className: 'mc-reasonLabel' }, `${t('reviewFeedback')}: `),
+          run.reviewFeedback,
+        ]),
         run.error === '' ? null : h('p', { className: 'mc-error' }, run.error),
+        run.answer === '' && run.error === '' ? h('p', { className: 'mc-hint' }, t('noAnswer')) : null,
         run.answer === '' ? null : h('pre', { className: 'mc-answer' }, run.answer),
+        // Truthiness guards: records written before plan mode lack the field.
+        !run.strategyText ? null : h('details', { className: 'mc-details' }, [
+          h('summary', { className: 'mc-detailsSummary' }, t('rawStrategy')),
+          h('pre', { className: 'mc-answer' }, run.strategyText),
+        ]),
+        !run.reviewText ? null : h('details', { className: 'mc-details' }, [
+          h('summary', { className: 'mc-detailsSummary' }, t('rawReview')),
+          h('pre', { className: 'mc-answer' }, run.reviewText),
+        ]),
         run.decisionText === '' ? null : h('details', { className: 'mc-details' }, [
           h('summary', { className: 'mc-detailsSummary' }, t('rawDecision')),
           h('pre', { className: 'mc-answer' }, run.decisionText),
         ]),
-        h('p', { className: 'mc-hint' }, `${t('usage')}: ${tokens}${decisionTokens > 0 ? ` + ${decisionTokens} ${t('decisionTokens')}` : ''}`),
+        h('p', { className: 'mc-hint' }, `${t('usage')}: ${tokens}${planningTokens > 0 ? ` + ${planningTokens} ${t('planningTokens')}` : ''}`),
+        onAgain === undefined ? null : h('div', { className: 'mc-actions' }, h('button', {
+          type: 'button',
+          className: 'mc-secondaryButton',
+          onClick: onAgain,
+        }, t('again'))),
       ]);
     }
 
     function StatsRow({ t, stats }) {
       const cells = [
-        ['runs', stats.runs, t('runs')],
-        ['simple', stats.simple, t('simpleRuns')],
-        ['complex', stats.complex, t('complexRuns')],
-        ['tokens', stats.tokens, t('tokens')],
-        ['decisionTokens', stats.decisionTokens, t('decisionTokens')],
+        ['runs', String(stats.runs), t('runs')],
+        ['simple', String(stats.simple), t('simpleRuns')],
+        ['complex', String(stats.complex), t('complexRuns')],
+        ['plan', String(stats.plan || 0), t('planRuns')],
+        ['simpleShare', stats.runs > 0 ? `${Math.round(stats.simpleShare * 100)}%` : '—', t('simpleShare')],
+        ['tokens', String(stats.tokens), t('tokens')],
+        ['planningTokens', String(stats.decisionTokens), t('planningTokens')],
+        ['avgDuration', stats.avgDurationMs > 0 ? formatSeconds(stats.avgDurationMs) : '—', t('avgDuration')],
       ];
       return h('div', { className: 'mc-stats' }, cells.map(([key, value, label]) => h('div', { className: 'mc-stat', key }, [
-        h('div', { className: 'mc-statValue' }, String(value)),
+        h('div', { className: 'mc-statValue' }, value),
         h('div', { className: 'mc-statLabel' }, label),
       ])));
     }
 
-    function HistoryList({ t, runs }) {
-      return h('div', { className: 'mc-history' }, runs.map((run) => h('div', {
-        className: 'mc-historyRow',
+    function HistoryList({ t, runs, selectedId, onSelect }) {
+      return h('div', { className: 'mc-history' }, runs.map((run) => h('button', {
+        type: 'button',
+        className: run.id === selectedId ? 'mc-historyRow mc-historyActive' : 'mc-historyRow',
         key: run.id,
         title: run.prompt,
+        onClick: () => onSelect(run.id),
       }, [
         h('span', {
           className: run.route === 'simple'
             ? 'mc-dot mc-dotSimple'
             : run.route === 'complex'
             ? 'mc-dot mc-dotComplex'
+            : run.route === 'plan'
+            ? 'mc-dot mc-dotPlan'
             : 'mc-dot mc-dotError',
           'aria-hidden': true,
         }),
@@ -376,6 +572,10 @@ window.__ModuleLoader__.load({
       const [running, setRunning] = useState(false);
       const [notice, setNotice] = useState('');
       const [last, setLast] = useState(null);
+      const [detail, setDetail] = useState(null);
+      const [detailLoading, setDetailLoading] = useState(false);
+      const [selectedId, setSelectedId] = useState('');
+      const [clearArmed, setClearArmed] = useState(false);
       const settingsRef = useRef(state.settings);
       const runAbortRef = useRef(null);
 
@@ -439,11 +639,18 @@ window.__ModuleLoader__.load({
         void save(next);
       };
 
-      const run = async () => {
-        const prompt = draft.trim();
+      const run = async (sourcePrompt) => {
+        // A rerun passes its own prompt; a manual run reads the textarea.
+        // Click handlers pass a SyntheticEvent, so only accept real strings.
+        const text = typeof sourcePrompt === 'string' ? sourcePrompt : draft;
+        const prompt = text.trim();
         if (prompt === '' || running) return;
+        if (typeof sourcePrompt === 'string') setDraft(text);
         setRunning(true);
         setNotice('');
+        setDetail(null);
+        setSelectedId('');
+        setClearArmed(false);
         const controller = new AbortController();
         runAbortRef.current = controller;
         try {
@@ -462,7 +669,11 @@ window.__ModuleLoader__.load({
             setState((current) => ({ ...current, error: data.error !== undefined ? String(data.error) : 'run-failed' }));
           }
         } catch (error) {
-          if (error instanceof Error && error.name === 'AbortError') return;
+          if (error instanceof Error && error.name === 'AbortError') {
+            // The server aborts the model call on disconnect; pick up the cancelled run.
+            await reload();
+            return;
+          }
           setState((current) => ({ ...current, error: errorMessage(error) }));
         } finally {
           if (runAbortRef.current === controller) runAbortRef.current = null;
@@ -470,8 +681,63 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const cancelRun = () => {
+        if (runAbortRef.current !== null) runAbortRef.current.abort();
+      };
+
+      const openDetail = async (id) => {
+        if (running) return;
+        setDetail(null);
+        setSelectedId(id);
+        setDetailLoading(true);
+        try {
+          const response = await fetch(`${API}/run-detail?id=${encodeURIComponent(id)}`, { cache: 'no-store' });
+          const data = await response.json();
+          if (data.ok === true) setDetail(data.run);
+          else setState((current) => ({ ...current, error: data.error !== undefined ? String(data.error) : 'detail-failed' }));
+        } catch (error) {
+          setState((current) => ({ ...current, error: errorMessage(error) }));
+        } finally {
+          setDetailLoading(false);
+        }
+      };
+
+      const closeDetail = () => {
+        setDetail(null);
+        setSelectedId('');
+      };
+
+      const clearHistory = async () => {
+        if (!clearArmed) {
+          setClearArmed(true);
+          return;
+        }
+        setClearArmed(false);
+        try {
+          const response = await fetch(`${API}/clear-history`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{}',
+          });
+          const data = await response.json();
+          if (data.ok === true) {
+            setLast(null);
+            setDetail(null);
+            setSelectedId('');
+            await reload();
+            setNotice(t('cleared'));
+          } else {
+            setState((current) => ({ ...current, error: data.error !== undefined ? String(data.error) : 'clear-failed' }));
+          }
+        } catch (error) {
+          setState((current) => ({ ...current, error: errorMessage(error) }));
+        }
+      };
+
       const settings = state.settings;
+      const planMode = settings.mode === 'plan';
       const route = last === null ? null : last.route;
+      const planDone = planMode && route === 'plan';
       return h('div', { className: 'mc-root' }, [
         h('style', {}, CSS),
         h('div', { className: 'mc-scroll' }, [
@@ -479,37 +745,88 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mc-header' }, [
             h('div', null, [
               h('h1', { className: 'mc-title' }, t('panel')),
-              h('p', { className: 'mc-subtitle' }, t('subtitle')),
+              h('p', { className: 'mc-subtitle' }, planMode ? t('subtitlePlan') : t('subtitle')),
             ]),
-            h('button', {
-              type: 'button',
-              role: 'switch',
-              'aria-checked': settings.enabled === true,
-              className: settings.enabled === true ? 'mc-switch mc-switchOn' : 'mc-switch',
-              onClick: () => updateSettings({ enabled: settings.enabled !== true }),
-              title: t('toggleRouting'),
-            }, h('span', { className: 'mc-switchKnob' })),
+            h('div', { className: 'mc-headerActions' }, [
+              h('div', { className: 'mc-modeSwitch', role: 'group', 'aria-label': t('mode') }, [
+                h('button', {
+                  type: 'button',
+                  className: planMode ? 'mc-modeButton' : 'mc-modeButton mc-modeActive',
+                  'aria-pressed': !planMode,
+                  onClick: () => updateSettings({ mode: 'route' }),
+                }, t('modeRoute')),
+                h('button', {
+                  type: 'button',
+                  className: planMode ? 'mc-modeButton mc-modeActive' : 'mc-modeButton',
+                  'aria-pressed': planMode,
+                  onClick: () => updateSettings({ mode: 'plan' }),
+                }, t('modePlan')),
+              ]),
+              // The routing toggle only exists in route mode; in plan mode
+              // both stages always run, so there is nothing to switch off.
+              planMode ? null : h('button', {
+                type: 'button',
+                role: 'switch',
+                'aria-checked': settings.enabled === true,
+                className: settings.enabled === true ? 'mc-switch mc-switchOn' : 'mc-switch',
+                onClick: () => updateSettings({ enabled: settings.enabled !== true }),
+                title: t('toggleRouting'),
+              }, h('span', { className: 'mc-switchKnob' })),
+            ]),
           ]),
           h('div', { className: 'mc-card' }, [
-            h('h2', { className: 'mc-cardTitle' }, t('flowTitle')),
-            h(FlowDiagram, { t, route, settings }),
+            h('h2', { className: 'mc-cardTitle' }, planMode ? t('flowTitlePlan') : t('flowTitle')),
+            planMode
+              ? h(PlanFlow, { t, settings, active: planDone })
+              : h(FlowDiagram, { t, route, settings }),
           ]),
           h('div', { className: 'mc-card' }, [
             h('h2', { className: 'mc-cardTitle' }, t('modelsTitle')),
-            h(TargetPicker, {
-              t, id: 'decision', label: t('decision'), value: settings.decision, providers: state.providers, models: state.models,
-              onChange: (value) => updateSettings({ decision: value }),
-            }),
-            h(TargetPicker, {
-              t, id: 'complex', label: t('complex'), value: settings.complex, providers: state.providers, models: state.models,
-              onChange: (value) => updateSettings({ complex: value }),
-            }),
-            h(TargetPicker, {
-              t, id: 'simple', label: t('simple'), value: settings.simple, providers: state.providers, models: state.models,
-              onChange: (value) => updateSettings({ simple: value }),
-            }),
+            planMode ? [
+              h(TargetPicker, {
+                t, id: 'strategy', label: t('strategy'), value: settings.strategy, providers: state.providers, models: state.models,
+                onChange: (value) => updateSettings({ strategy: value }),
+                key: 'strategy',
+              }),
+              h(TargetPicker, {
+                t, id: 'executor', label: t('executor'), value: settings.executor, providers: state.providers, models: state.models,
+                onChange: (value) => updateSettings({ executor: value }),
+                key: 'executor',
+              }),
+              h('div', { className: 'mc-switchRow', key: 'review' }, [
+                h('label', { className: 'mc-switchRowLabel', htmlFor: 'mc-review-toggle' }, [
+                  t('reviewToggle'),
+                  h('span', { className: 'mc-switchRowHint' }, t('reviewHint')),
+                ]),
+                h('button', {
+                  type: 'button',
+                  id: 'mc-review-toggle',
+                  role: 'switch',
+                  'aria-checked': settings.planReview === true,
+                  className: settings.planReview === true ? 'mc-switch mc-switchOn' : 'mc-switch',
+                  onClick: () => updateSettings({ planReview: settings.planReview !== true }),
+                }, h('span', { className: 'mc-switchKnob' })),
+              ]),
+              h('p', { className: 'mc-hint', key: 'planHint' }, t('configureHintPlan')),
+            ] : [
+              h(TargetPicker, {
+                t, id: 'decision', label: t('decision'), value: settings.decision, providers: state.providers, models: state.models,
+                onChange: (value) => updateSettings({ decision: value }),
+                key: 'decision',
+              }),
+              h(TargetPicker, {
+                t, id: 'complex', label: t('complex'), value: settings.complex, providers: state.providers, models: state.models,
+                onChange: (value) => updateSettings({ complex: value }),
+                key: 'complex',
+              }),
+              h(TargetPicker, {
+                t, id: 'simple', label: t('simple'), value: settings.simple, providers: state.providers, models: state.models,
+                onChange: (value) => updateSettings({ simple: value }),
+                key: 'simple',
+              }),
+              h('p', { className: 'mc-hint', key: 'routeHint' }, t('configureHint')),
+            ],
             state.llmAvailable ? null : h('p', { className: 'mc-error' }, t('llmUnavailable')),
-            h('p', { className: 'mc-hint' }, t('configureHint')),
           ]),
           h('div', { className: 'mc-card' }, [
             h('h2', { className: 'mc-cardTitle' }, t('runTitle')),
@@ -531,21 +848,47 @@ window.__ModuleLoader__.load({
                 onClick: run,
                 disabled: running || draft.trim() === '',
               }, running ? t('running') : t('run')),
-              h('span', { className: 'mc-hint' }, t('runHint')),
+              running ? h('button', {
+                type: 'button',
+                className: 'mc-secondaryButton',
+                onClick: cancelRun,
+              }, t('cancel')) : null,
+              running ? null : h('span', { className: 'mc-hint' }, t('runHint')),
             ]),
           ]),
           state.error === '' ? null : h('div', { className: 'mc-card', role: 'alert' }, h('p', { className: 'mc-error' }, state.error)),
           notice === '' ? null : h('div', { className: 'mc-card' }, h('p', { className: 'mc-notice' }, notice)),
-          last === null ? null : h(ResultCard, { t, run: last }),
+          last === null ? null : h(ResultCard, { t, run: last, onAgain: running ? undefined : () => run(last.prompt) }),
+          detailLoading ? h('div', { className: 'mc-card' }, h('p', { className: 'mc-loading' }, t('detailLoading'))) : null,
+          detail === null ? null : h('div', { className: 'mc-card' }, [
+            h('div', { className: 'mc-cardHead' }, [
+              h('h2', { className: 'mc-cardTitle' }, t('detailTitle')),
+              h('button', {
+                type: 'button',
+                className: 'mc-linkButton',
+                onClick: closeDetail,
+              }, t('close')),
+            ]),
+            h('p', { className: 'mc-promptText' }, detail.prompt),
+            h(ResultCard, { t, run: detail, onAgain: running ? undefined : () => run(detail.prompt) }),
+          ]),
           state.stats === null ? null : h('div', { className: 'mc-card' }, [
             h('h2', { className: 'mc-cardTitle' }, t('statsTitle')),
             h(StatsRow, { t, stats: state.stats }),
           ]),
           h('div', { className: 'mc-card' }, [
-            h('h2', { className: 'mc-cardTitle' }, t('historyTitle')),
+            h('div', { className: 'mc-cardHead' }, [
+              h('h2', { className: 'mc-cardTitle' }, t('historyTitle')),
+              state.history.length === 0 || running ? null : h('button', {
+                type: 'button',
+                className: clearArmed ? 'mc-linkButton mc-linkButtonArmed' : 'mc-linkButton',
+                onClick: clearHistory,
+                title: clearArmed ? t('clearArmed') : t('clearHistory'),
+              }, clearArmed ? t('clearArmed') : t('clearHistory')),
+            ]),
             state.history.length === 0
               ? h('p', { className: 'mc-empty' }, t('emptyHistory'))
-              : h(HistoryList, { t, runs: state.history }),
+              : h(HistoryList, { t, runs: state.history, selectedId, onSelect: openDetail }),
           ]),
         ]),
       ]);
