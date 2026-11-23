@@ -142,6 +142,17 @@ const legacyRun = {
 // A plan-mode record whose strategy fields are entirely absent.
 const legacyPlanRun = { ...legacyRun, id: 'r5', route: 'plan', mode: 'plan' };
 
+// A route-mode run that went through the quality gate and was escalated.
+const gateRun = {
+  ...routeRun, id: 'r6', gateText: '{"pass":false}', gateVerdict: 'escalate', gateFeedback: 'missing depth',
+  decisionCached: true, escalated: true, escalatedProvider: 'a', escalatedModel: 'a-big',
+  gateUsage: { inputTokens: 11, outputTokens: 12 }, escalatedUsage: { inputTokens: 13, outputTokens: 14 },
+  gateDurationMs: 150, escalatedDurationMs: 800,
+};
+
+// A route-mode run that passed the gate.
+const gatePassedRun = { ...routeRun, id: 'r7', gateText: '{"pass":true}', gateVerdict: 'pass', gateUsage: { inputTokens: 11, outputTokens: 12 }, gateDurationMs: 120 };
+
 // The exact white-screen repro: an older host returns settings without the
 // mode/planReview/strategy/executor fields; the client flips to plan mode.
 const oldHostSettings = { enabled: true, decision: { provider: 'a', model: 'a-big' }, complex: { provider: 'a', model: 'a-big' }, simple: { provider: 'b', model: 'b-small' } };
@@ -168,6 +179,7 @@ const cases = [
   ['flow simple', h(C.FlowDiagram, { t, route: 'simple', settings: baseSettings })],
   ['flow complex', h(C.FlowDiagram, { t, route: 'complex', settings: baseSettings })],
   ['flow null', h(C.FlowDiagram, { t, route: null, settings: baseSettings })],
+  ['flow gate', h(C.FlowDiagram, { t, route: 'simple', settings: { ...baseSettings, routeEscalate: true } })],
   ['planflow off', h(C.PlanFlow, { t, settings: baseSettings, active: false })],
   ['planflow review', h(C.PlanFlow, { t, settings: { ...baseSettings, planReview: true }, active: true })],
   ['picker empty', h(C.TargetPicker, { t, id: 'x', label: 'L', value: { provider: '', model: '' }, providers: [], models: {}, onChange: () => {} })],
@@ -178,6 +190,9 @@ const cases = [
   ['result legacy', h(C.ResultCard, { t, run: legacyRun })],
   ['result legacy plan', h(C.ResultCard, { t, run: legacyPlanRun })],
   ['result error', h(C.ResultCard, { t, run: errorRun })],
+  ['result gate escalated', h(C.ResultCard, { t, run: gateRun })],
+  ['result gate passed', h(C.ResultCard, { t, run: gatePassedRun })],
+  ['result gate legacy', h(C.ResultCard, { t, run: { ...legacyRun, id: 'r8', route: 'simple' } })],
   ['stats', h(C.StatsRow, { t, stats })],
   ['history', h(C.HistoryList, { t, runs, selectedId: 'r2', onSelect: () => {} })],
   // Regression for the white screen: undefined values must not crash pickers,
@@ -197,7 +212,7 @@ const cases = [
 // normalizeSettings completes any host shape and never trusts field types.
 const normalized = C.normalizeSettings(undefined);
 assert.deepEqual(normalized, {
-  enabled: true, mode: 'route', planReview: false,
+  enabled: true, mode: 'route', planReview: false, routeEscalate: false,
   decision: { provider: '', model: '' }, complex: { provider: '', model: '' },
   simple: { provider: '', model: '' }, strategy: { provider: '', model: '' }, executor: { provider: '', model: '' },
 });
@@ -206,6 +221,9 @@ assert.equal(messy.enabled, true, 'non-boolean enabled falls back to the default
 assert.equal(messy.mode, 'plan');
 assert.deepEqual(messy.decision, { provider: '', model: '' }, 'non-string target fields are rejected');
 assert.deepEqual(messy.strategy, { provider: '', model: '' }, 'non-object target is rejected');
+assert.equal(messy.routeEscalate, false, 'routeEscalate must default off');
+const oldShape = C.normalizeSettings(oldHostSettings);
+assert.equal(oldShape.routeEscalate, false, 'older host settings normalize with the gate off');
 
 for (const [name, tree] of cases) {
   try {

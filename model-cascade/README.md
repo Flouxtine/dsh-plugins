@@ -25,6 +25,15 @@ out the subtasks according to the plan"):
 3. **Review & revise** (optional switch) — the evaluator-optimizer round: the
    strategy model reviews the draft and can order exactly one revision.
 
+Route mode closes the same loop with the FrugalGPT-style **quality gate**
+(optional switch): when the cheap model answers, the decision model checks the
+draft and escalates to the strong model when it falls short. Identical
+prompts reuse a cached routing decision, so reruns skip the classifier.
+
+Both modes record every stage — decision/strategy, execution, review/gate,
+revision/escalation — with per-stage timings and token counts, and the full
+history can be exported as JSON from the panel.
+
 The panel draws the flow for the active mode, keeps the last runs, and
 reports how often the cheap model was enough.
 
@@ -59,12 +68,17 @@ the strategy itself, an "Output:" format line, under ~200 words), so the
 strategy stage stays fast and cheap. Turn on **Review & revise** to let the
 strategy model check the executor's draft and order one revision when it
 falls short; the verdict, feedback, and raw review are kept on the run record.
+In route mode, turn on **Quality gate & escalate** to let the decision model
+check the simple model's draft and re-run the task on the strong model when
+it falls short.
 
 A running task can be cancelled; the server stops the model call and records
 the run as cancelled. Click any history row to reopen that run's full record,
-and use **Run again** to repeat a previous prompt. History can be cleared with
-a two-step button. Stats cover run counts per route, execution and planning
-tokens, average duration, and the share routed to the simple model.
+and use **Run again** to repeat a previous prompt (identical prompts reuse the
+cached routing decision). History can be cleared with a two-step button or
+exported as JSON for offline auditing. Stats cover run counts per route,
+escalations, execution and planning tokens, average duration, and the share
+routed to the simple model.
 
 ## Design notes
 

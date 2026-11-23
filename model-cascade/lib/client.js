@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
       enabled: true,
       mode: 'route',
       planReview: false,
+      routeEscalate: false,
       decision: { provider: '', model: '' },
       complex: { provider: '', model: '' },
       simple: { provider: '', model: '' },
@@ -120,6 +121,9 @@ window.__ModuleLoader__.load({
 .mc-reviewVerdict { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 11.5px; font-weight: 550; line-height: 17px; }
 .mc-reviewPass { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent); color: var(--dsw-alias-state-success-primary); }
 .mc-reviewRevise { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent); color: var(--dsw-alias-state-warn-primary); }
+.mc-escalateLink { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--dsw-alias-border-l2); font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary); justify-content: center; }
+.mc-escalateLink::before, .mc-escalateLink::after { content: ''; flex: 1 1 auto; border-top: 1px dashed var(--dsw-alias-border-l2); }
+.mc-cachedNote { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 500; line-height: 16px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
 `;
 
     const dictionaries = {
@@ -145,13 +149,23 @@ window.__ModuleLoader__.load({
         executorSub: 'executes the plan',
         reviewToggle: 'Review & revise',
         reviewHint: 'After execution, the strategy model reviews the draft and can order one revision.',
+        escalateToggle: 'Quality gate & escalate',
+        escalateHint: 'After the simple model answers, the decision model checks it and escalates to the complex model when it falls short.',
         reviewStage: 'review',
         revisionStage: 'revision',
+        gateStage: 'quality check',
+        escalatedStage: 'escalated run',
         reviewSub: 'reviews the draft, can order one revision',
         reviewPassed: 'passed review',
         reviewRevised: 'revised after review',
         reviewFeedback: 'Review feedback',
+        gatePassed: 'passed the quality gate',
+        gateEscalated: 'escalated to the complex model',
+        gateFeedback: 'Escalation reason',
         rawReview: 'Raw review',
+        rawGate: 'Raw quality check',
+        decisionCached: 'decision cached',
+        exportHistory: 'Export',
         model: 'model',
         unset: 'Not set',
         noProviders: 'No providers available',
@@ -177,6 +191,7 @@ window.__ModuleLoader__.load({
         simpleRuns: 'Routed simple',
         complexRuns: 'Routed complex',
         planRuns: 'Plan-executed',
+        escalatedRuns: 'Escalated',
         tokens: 'Execution tokens',
         historyTitle: 'History',
         emptyHistory: 'No runs yet. Run a task to see the cascade.',
@@ -227,13 +242,23 @@ window.__ModuleLoader__.load({
         executorSub: '按策略执行',
         reviewToggle: '审校并修订',
         reviewHint: '执行完成后，策略模型审校草稿，不通过时触发一轮修订。',
+        escalateToggle: '质检升级',
+        escalateHint: '简单模型回答后，决策模型检查质量，不达标就升级到复杂模型重跑。',
         reviewStage: '审校',
         revisionStage: '修订',
+        gateStage: '质检',
+        escalatedStage: '升级执行',
         reviewSub: '审校草稿，可触发一轮修订',
         reviewPassed: '审校通过',
         reviewRevised: '已按审校修订',
         reviewFeedback: '审校意见',
+        gatePassed: '质检通过',
+        gateEscalated: '已升级到复杂模型',
+        gateFeedback: '升级原因',
         rawReview: '原始审校',
+        rawGate: '原始质检',
+        decisionCached: '决策命中缓存',
+        exportHistory: '导出',
         model: '模型',
         unset: '未设置',
         noProviders: '没有可用提供商',
@@ -259,6 +284,7 @@ window.__ModuleLoader__.load({
         simpleRuns: '走简单路线',
         complexRuns: '走复杂路线',
         planRuns: '策略执行',
+        escalatedRuns: '质检升级',
         tokens: '执行 Token',
         historyTitle: '历史',
         emptyHistory: '还没有运行记录。运行一个任务即可看到级联效果。',
@@ -309,6 +335,7 @@ window.__ModuleLoader__.load({
         enabled: typeof source.enabled === 'boolean' ? source.enabled : true,
         mode: source.mode === 'plan' ? 'plan' : 'route',
         planReview: source.planReview === true,
+        routeEscalate: source.routeEscalate === true,
         decision: target(source.decision),
         complex: target(source.complex),
         simple: target(source.simple),
@@ -393,6 +420,11 @@ window.__ModuleLoader__.load({
               h('div', { className: 'mc-nodeSub' }, targetName(settings.simple, t)),
             ]),
           ]),
+        ]),
+        // With the quality gate on, the simple branch falls back up to the
+        // strong model; drawing the dashed link keeps the diagram honest.
+        settings.routeEscalate !== true ? null : h('div', { className: 'mc-escalateLink' }, [
+          h('span', null, `${t('simple')} → ${t('complex')}: ${t('escalateToggle')}`),
         ]),
       ]);
     }
@@ -483,11 +515,17 @@ window.__ModuleLoader__.load({
         : run.reviewVerdict === 'revise'
         ? h('span', { className: 'mc-reviewVerdict mc-reviewRevise' }, t('reviewRevised'))
         : null;
+      const gateBadge = run.gateVerdict === 'pass'
+        ? h('span', { className: 'mc-reviewVerdict mc-reviewPass' }, t('gatePassed'))
+        : run.gateVerdict === 'escalate'
+        ? h('span', { className: 'mc-reviewVerdict mc-reviewRevise' }, t('gateEscalated'))
+        : null;
       // Execution tokens cover every call that produced the final answer.
-      const tokens = totalTokens(run.usage) + totalTokens(run.revisionUsage);
+      const tokens = totalTokens(run.usage) + totalTokens(run.revisionUsage) + totalTokens(run.escalatedUsage);
       const planningTokens = totalTokens(run.decisionUsage)
         + totalTokens(run.strategyUsage)
-        + totalTokens(run.reviewUsage);
+        + totalTokens(run.reviewUsage)
+        + totalTokens(run.gateUsage);
       const timings = [];
       if (run.route === 'plan') {
         if (run.strategyDurationMs > 0) timings.push(`${t('strategyStage')}: ${formatSeconds(run.strategyDurationMs)}`);
@@ -499,12 +537,17 @@ window.__ModuleLoader__.load({
       }
       if (run.reviewDurationMs > 0) timings.push(`${t('reviewStage')}: ${formatSeconds(run.reviewDurationMs)}`);
       if (run.revised && run.revisionDurationMs > 0) timings.push(`${t('revisionStage')}: ${formatSeconds(run.revisionDurationMs)}`);
+      if (run.gateDurationMs > 0) timings.push(`${t('gateStage')}: ${formatSeconds(run.gateDurationMs)}`);
+      if (run.escalated && run.escalatedDurationMs > 0) timings.push(`${t('escalatedStage')}: ${formatSeconds(run.escalatedDurationMs)}`);
       timings.push(`${t('totalStage')}: ${formatSeconds(run.durationMs)}`);
       return h('div', { className: 'mc-card', 'aria-live': 'polite' }, [
         h('h2', { className: 'mc-cardTitle' }, t('resultTitle')),
         h('div', { className: 'mc-resultHead' }, [
           h('span', { className: badgeClass }, routeLabel),
           reviewBadge,
+          gateBadge,
+          run.escalated === true && run.escalatedProvider !== '' ? h('span', { className: 'mc-resultMeta' }, `${run.escalatedProvider}/${run.escalatedModel}`) : null,
+          run.decisionCached === true ? h('span', { className: 'mc-cachedNote' }, t('decisionCached')) : null,
           h('span', { className: 'mc-resultMeta' }, executorLabel(run, t)),
           h('span', { className: 'mc-resultMeta' }, `${t('duration')}: ${formatSeconds(run.durationMs)}`),
         ]),
@@ -517,6 +560,10 @@ window.__ModuleLoader__.load({
           h('span', { className: 'mc-reasonLabel' }, `${t('reviewFeedback')}: `),
           run.reviewFeedback,
         ]),
+        !run.gateFeedback ? null : h('p', { className: 'mc-reason' }, [
+          h('span', { className: 'mc-reasonLabel' }, `${t('gateFeedback')}: `),
+          run.gateFeedback,
+        ]),
         run.error === '' ? null : h('p', { className: 'mc-error' }, run.error),
         run.answer === '' && run.error === '' ? h('p', { className: 'mc-hint' }, t('noAnswer')) : null,
         run.answer === '' ? null : h('pre', { className: 'mc-answer' }, run.answer),
@@ -528,6 +575,10 @@ window.__ModuleLoader__.load({
         !run.reviewText ? null : h('details', { className: 'mc-details' }, [
           h('summary', { className: 'mc-detailsSummary' }, t('rawReview')),
           h('pre', { className: 'mc-answer' }, run.reviewText),
+        ]),
+        !run.gateText ? null : h('details', { className: 'mc-details' }, [
+          h('summary', { className: 'mc-detailsSummary' }, t('rawGate')),
+          h('pre', { className: 'mc-answer' }, run.gateText),
         ]),
         run.decisionText === '' ? null : h('details', { className: 'mc-details' }, [
           h('summary', { className: 'mc-detailsSummary' }, t('rawDecision')),
@@ -548,6 +599,7 @@ window.__ModuleLoader__.load({
         ['simple', String(stats.simple), t('simpleRuns')],
         ['complex', String(stats.complex), t('complexRuns')],
         ['plan', String(stats.plan || 0), t('planRuns')],
+        ['escalated', String(stats.escalated || 0), t('escalatedRuns')],
         ['simpleShare', stats.runs > 0 ? `${Math.round(stats.simpleShare * 100)}%` : '—', t('simpleShare')],
         ['tokens', String(stats.tokens), t('tokens')],
         ['planningTokens', String(stats.decisionTokens), t('planningTokens')],
@@ -760,6 +812,28 @@ window.__ModuleLoader__.load({
         }
       };
 
+      /** Download the full run records as a JSON file for offline auditing. */
+      const exportHistory = async () => {
+        try {
+          const response = await fetch(`${API}/export-history`, { cache: 'no-store' });
+          const data = await response.json();
+          if (data.ok !== true) {
+            setState((current) => ({ ...current, error: data.error !== undefined ? String(data.error) : 'export-failed' }));
+            return;
+          }
+          const stamp = new Date().toISOString().slice(0, 10);
+          const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `model-cascade-history-${stamp}.json`;
+          link.click();
+          URL.revokeObjectURL(url);
+        } catch (error) {
+          setState((current) => ({ ...current, error: errorMessage(error) }));
+        }
+      };
+
       const settings = state.settings;
       const planMode = settings.mode === 'plan';
       const route = last === null ? null : last.route;
@@ -850,6 +924,20 @@ window.__ModuleLoader__.load({
                 onChange: (value) => updateSettings({ simple: value }),
                 key: 'simple',
               }),
+              h('div', { className: 'mc-switchRow', key: 'gate' }, [
+                h('label', { className: 'mc-switchRowLabel', htmlFor: 'mc-gate-toggle' }, [
+                  t('escalateToggle'),
+                  h('span', { className: 'mc-switchRowHint' }, t('escalateHint')),
+                ]),
+                h('button', {
+                  type: 'button',
+                  id: 'mc-gate-toggle',
+                  role: 'switch',
+                  'aria-checked': settings.routeEscalate === true,
+                  className: settings.routeEscalate === true ? 'mc-switch mc-switchOn' : 'mc-switch',
+                  onClick: () => updateSettings({ routeEscalate: settings.routeEscalate !== true }),
+                }, h('span', { className: 'mc-switchKnob' })),
+              ]),
               h('p', { className: 'mc-hint', key: 'routeHint' }, t('configureHint')),
             ],
             state.llmAvailable ? null : h('p', { className: 'mc-error' }, t('llmUnavailable')),
@@ -905,6 +993,12 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mc-card' }, [
             h('div', { className: 'mc-cardHead' }, [
               h('h2', { className: 'mc-cardTitle' }, t('historyTitle')),
+              state.history.length === 0 || running ? null : h('button', {
+                type: 'button',
+                className: 'mc-linkButton',
+                onClick: exportHistory,
+                style: { marginRight: '10px' },
+              }, t('exportHistory')),
               state.history.length === 0 || running ? null : h('button', {
                 type: 'button',
                 className: clearArmed ? 'mc-linkButton mc-linkButtonArmed' : 'mc-linkButton',

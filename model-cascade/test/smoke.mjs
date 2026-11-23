@@ -26,6 +26,8 @@ const calls = [];
 // 'fail' → review fails with feedback; 'failNoFeedback' → fails with nothing
 // usable to revise against; 'pass' → review passes.
 let reviewOutcome = 'fail';
+// Same three states for the route-mode quality gate.
+let gateOutcome = 'fail';
 const llm = {
   listProviders: () => [
     { id: 'prov-a', name: 'Provider A' },
@@ -60,7 +62,17 @@ const llm = {
       yield { type: 'text-delta', text };
       yield { type: 'usage', usage: { inputTokens: 20, outputTokens: 10 } };
       yield { type: 'finish', reason: { kind: 'stop' } };
-    } else if (messages[0].content[0].text.includes('<draft>')) {
+    } else if (system !== undefined && system.startsWith('You are the quality gate')) {
+      // Route-mode gate call.
+      const text = gateOutcome === 'pass'
+        ? '{"pass":true}'
+        : gateOutcome === 'failNoFeedback'
+        ? '{"pass":false}'
+        : '{"pass":false,"feedback":"missing depth"}';
+      yield { type: 'text-delta', text };
+      yield { type: 'usage', usage: { inputTokens: 18, outputTokens: 9 } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    } else if (messages[0].content[0].text.includes('<feedback>')) {
       // Plan-mode revision call.
       yield { type: 'text-delta', text: 'The revised answer.' };
       yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 50 } };
@@ -309,6 +321,104 @@ assert.equal(terseRun.reason, 'review failed without feedback; kept the draft');
 assert.equal(calls.length - callsBeforeTerse, 3, 'feedback-less fail must not revise');
 assert.equal(r.json.stats.plan, 4);
 assert.equal(r.json.stats.runs, 5);
+
+// route mode + quality gate, gate fails: decision → simple → gate → escalate
+r = await call('POST', '/api/model-cascade/settings', {
+  host: 'x', origin: 'http://x', contentType: 'application/json',
+  body: JSON.stringify({
+    enabled: true, mode: 'route', routeEscalate: true,
+    decision: { provider: 'prov-a', model: 'prov-a-big' },
+    complex: { provider: 'prov-a', model: 'prov-a-big' },
+    simple: { provider: 'prov-b', model: 'prov-b-small' },
+  }),
+});
+assert.equal(r.json.settings.routeEscalate, true);
+const callsBeforeGate = calls.length;
+r = await call('POST', '/api/model-cascade/run', {
+  host: 'x', origin: 'http://x', contentType: 'application/json',
+  body: JSON.stringify({ prompt: 'a task the small model botched' }),
+});
+assert.equal(r.json.ok, true, `escalated run failed: ${JSON.stringify(r.json)}`);
+const escalatedRun = r.json.run;
+assert.equal(escalatedRun.route, 'simple');
+assert.equal(escalatedRun.gateVerdict, 'escalate');
+assert.equal(escalatedRun.gateFeedback, 'missing depth');
+assert.equal(escalatedRun.escalated, true);
+assert.equal(escalatedRun.escalatedProvider, 'prov-a');
+assert.equal(escalatedRun.escalatedModel, 'prov-a-big');
+assert.equal(escalatedRun.answer, 'The answer.');
+assert.equal(escalatedRun.decisionCached, false);
+assert.ok(escalatedRun.gateDurationMs >= 0);
+assert.ok(escalatedRun.escalatedDurationMs >= 0);
+assert.equal(calls.length - callsBeforeGate, 4, 'escalation must make four model calls');
+const gateCall = calls[calls.length - 2];
+const escalateCall = calls[calls.length - 1];
+assert.ok(gateCall.system.startsWith('You are the quality gate'));
+assert.ok(gateCall.prompt.includes('<draft>'), 'gate prompt missing the draft fence');
+assert.ok(!gateCall.prompt.includes('<strategy>'), 'gate prompt must not carry a strategy');
+assert.equal(escalateCall.system, undefined, 'escalated re-run is a plain execution call');
+assert.equal(escalateCall.prompt, 'a task the small model botched');
+assert.equal(r.json.stats.escalated, 1);
+
+// gate passes: decision → simple → gate, no escalation
+gateOutcome = 'pass';
+const callsBeforeGatePass = calls.length;
+r = await call('POST', '/api/model-cascade/run', {
+  host: 'x', origin: 'http://x', contentType: 'application/json',
+  body: JSON.stringify({ prompt: 'a routine task the small model handled' }),
+});
+assert.equal(r.json.ok, true);
+const gatePassedRun = r.json.run;
+assert.equal(gatePassedRun.gateVerdict, 'pass');
+assert.equal(gatePassedRun.escalated, false);
+assert.equal(calls.length - callsBeforeGatePass, 3, 'passing gate must make three model calls');
+
+// decision cache: the same prompt skips the classifier entirely
+const callsBeforeCache = calls.length;
+r = await call('POST', '/api/model-cascade/run', {
+  host: 'x', origin: 'http://x', contentType: 'application/json',
+  body: JSON.stringify({ prompt: 'a routine task the small model handled' }),
+});
+assert.equal(r.json.ok, true);
+const cachedRun = r.json.run;
+assert.equal(cachedRun.decisionCached, true, 'identical prompt must hit the decision cache');
+assert.equal(cachedRun.route, 'simple');
+assert.equal(cachedRun.decisionText, '');
+assert.equal(calls.length - callsBeforeCache, 2, 'cached decision must skip one model call');
+// The pair is [execution, gate]: no routing call anywhere in it.
+assert.equal(calls[calls.length - 2].system, undefined, 'first call of a cache hit is the executor, not the router');
+assert.ok(calls[calls.length - 1].system.startsWith('You are the quality gate'), 'second call of a cache hit is the gate');
+
+// gate is skipped when the complex fallback is not configured
+r = await call('POST', '/api/model-cascade/settings', {
+  host: 'x', origin: 'http://x', contentType: 'application/json',
+  body: JSON.stringify({
+    enabled: true, mode: 'route', routeEscalate: true,
+    decision: { provider: 'prov-a', model: 'prov-a-big' },
+    simple: { provider: 'prov-b', model: 'prov-b-small' },
+  }),
+});
+assert.deepEqual(r.json.settings.complex, { provider: '', model: '' });
+const callsBeforeNoFallback = calls.length;
+r = await call('POST', '/api/model-cascade/run', {
+  host: 'x', origin: 'http://x', contentType: 'application/json',
+  body: JSON.stringify({ prompt: 'gate needs a fallback to act' }),
+});
+assert.equal(r.json.ok, true);
+const noFallbackRun = r.json.run;
+assert.equal(noFallbackRun.gateVerdict, '', 'gate must not run without a configured fallback');
+assert.equal(noFallbackRun.escalated, false);
+assert.equal(calls.length - callsBeforeNoFallback, 2, 'no-fallback run is decision + execution only');
+assert.equal(r.json.stats.runs, 9);
+assert.equal(r.json.stats.escalated, 1);
+
+// export: the full records behind the history list
+r = await call('GET', '/api/model-cascade/export-history', { host: 'x', origin: 'http://x' });
+assert.equal(r.json.ok, true);
+assert.equal(Array.isArray(r.json.runs), true);
+assert.equal(r.json.runs.length, 9);
+assert.equal(typeof r.json.exportedAt, 'number');
+assert.ok(r.json.runs[0].prompt.length > 0, 'exported runs carry full records');
 
 // run-detail: found and not-found
 r = await call('GET', '/api/model-cascade/run-detail', { host: 'x', origin: 'http://x', url: `/api/model-cascade/run-detail?id=${revisedRun.id}` });

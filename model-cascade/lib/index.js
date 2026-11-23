@@ -44,11 +44,18 @@ const STRATEGY_TEXT_MAX_CHARS = 6000;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 const RUN_WINDOW_MS = 60 * 1000;
 const MAX_RUNS_PER_WINDOW = 20;
+// Provider/model discovery can hit the network; the panel refetches /state
+// after every run, so a short-lived cache keeps that loop cheap.
+const CATALOG_TTL_MS = 60 * 1000;
+// Identical prompts route identically; a bounded cache stops a rerun from
+// paying the classifier twice. Never persisted — cache only lives in-process.
+const DECISION_CACHE_MAX = 128;
 
 const DEFAULT_SETTINGS = {
   enabled: true,
   mode: 'route',
   planReview: false,
+  routeEscalate: false,
   decision: { provider: '', model: '' },
   complex: { provider: '', model: '' },
   simple: { provider: '', model: '' },
@@ -113,6 +120,24 @@ const REVIEW_SYSTEM = [
   '{"pass":false,"feedback":"one or two short sentences naming what to fix"}',
   '',
   'Judge substance, not style. If the draft does the job, pass it.',
+].join('\n');
+
+/**
+ * Route mode's counterpart of the review round: the FrugalGPT quality gate.
+ * The decision model judges the cheap executor's draft; a fail escalates the
+ * task to the strong model instead of leaving a weak answer in place.
+ */
+const ESCALATE_SYSTEM = [
+  'You are the quality gate of a model cascade.',
+  'A user task was executed by a small fast model; its draft answer is below.',
+  'Judge whether the draft fully satisfies the task.',
+  '',
+  'Answer with ONLY a JSON object and nothing else. No markdown, no code fence.',
+  '{"pass":true}',
+  'or',
+  '{"pass":false,"feedback":"one short sentence naming the gap"}',
+  '',
+  'Judge substance and correctness, not style. Routine work by a small model usually passes.',
 ].join('\n');
 
 /** Required for the HTTP routes; the Client half never runs without the Web server. */
@@ -222,6 +247,7 @@ function sanitizeSettings(value) {
     // Unknown or missing modes keep the original route behaviour.
     mode: source.mode === 'plan' ? 'plan' : 'route',
     planReview: typeof source.planReview === 'boolean' ? source.planReview : false,
+    routeEscalate: typeof source.routeEscalate === 'boolean' ? source.routeEscalate : false,
     decision: sanitizeTarget(source.decision),
     complex: sanitizeTarget(source.complex),
     simple: sanitizeTarget(source.simple),
@@ -251,8 +277,12 @@ function totalTokens(usage) {
 }
 
 /** Collect the provider directory and the models each provider advertises. */
+let catalogCache = null;
+let catalogCacheAt = 0;
 async function collectModels(llm) {
   if (llm === undefined) return { providers: [], models: {} };
+  const now = Date.now();
+  if (catalogCache !== null && now - catalogCacheAt < CATALOG_TTL_MS) return catalogCache;
   const providers = [];
   try {
     for (const info of llm.listProviders()) {
@@ -278,7 +308,9 @@ async function collectModels(llm) {
       return [provider.id, []];
     }
   }));
-  return { providers, models: Object.fromEntries(entries) };
+  catalogCache = { providers, models: Object.fromEntries(entries) };
+  catalogCacheAt = now;
+  return catalogCache;
 }
 
 /** Stream one model call and accumulate its text and usage. */
@@ -364,6 +396,15 @@ function composeReviewPrompt(task, strategy, draft) {
   ].join('\n');
 }
 
+/** Compose the quality-gate prompt for the route-mode draft. */
+function composeEscalatePrompt(task, draft) {
+  return [
+    '<task>', stripDelimiters(task), '</task>',
+    '', '<draft>', stripDelimiters(draft), '</draft>',
+    '', 'Judge the draft.',
+  ].join('\n');
+}
+
 /** Compose the revision prompt: the executor revises its own draft once. */
 function composeRevisionPrompt(task, strategy, draft, feedback) {
   return [
@@ -398,6 +439,7 @@ export function apply(ctx) {
   let history = readHistory();
   let running = false;
   const runTimestamps = [];
+  const decisionCache = new Map();
 
   const saveSettings = () => writeJson(SETTINGS_PATH, { savedAt: Date.now(), settings });
   const saveHistory = () => writeJson(HISTORY_PATH, { savedAt: Date.now(), runs: history });
@@ -406,6 +448,7 @@ export function apply(ctx) {
     let simple = 0;
     let complex = 0;
     let plan = 0;
+    let escalated = 0;
     let tokens = 0;
     let decisionTokens = 0;
     let durationMs = 0;
@@ -413,8 +456,10 @@ export function apply(ctx) {
       if (run.route === 'simple') simple += 1;
       else if (run.route === 'complex') complex += 1;
       else if (run.route === 'plan') plan += 1;
-      tokens += totalTokens(run.usage) + totalTokens(run.revisionUsage);
-      decisionTokens += totalTokens(run.decisionUsage) + totalTokens(run.strategyUsage) + totalTokens(run.reviewUsage);
+      if (run.escalated === true) escalated += 1;
+      tokens += totalTokens(run.usage) + totalTokens(run.revisionUsage) + totalTokens(run.escalatedUsage);
+      decisionTokens += totalTokens(run.decisionUsage) + totalTokens(run.strategyUsage)
+        + totalTokens(run.reviewUsage) + totalTokens(run.gateUsage);
       if (Number.isFinite(run.durationMs)) durationMs += run.durationMs;
     }
     return {
@@ -422,6 +467,7 @@ export function apply(ctx) {
       simple,
       complex,
       plan,
+      escalated,
       tokens,
       decisionTokens,
       avgDurationMs: history.length > 0 ? Math.round(durationMs / history.length) : 0,
@@ -458,26 +504,37 @@ export function apply(ctx) {
       decisionText: '',
       decisionProvider: '',
       decisionModel: '',
+      decisionCached: false,
       strategyText: '',
       strategyProvider: '',
       strategyModel: '',
       reviewText: '',
       reviewVerdict: '',
       reviewFeedback: '',
+      gateText: '',
+      gateVerdict: '',
+      gateFeedback: '',
       executorProvider: '',
       executorModel: '',
       answer: '',
       revised: false,
+      escalated: false,
+      escalatedProvider: '',
+      escalatedModel: '',
       usage: null,
       decisionUsage: null,
       strategyUsage: null,
       reviewUsage: null,
       revisionUsage: null,
+      gateUsage: null,
+      escalatedUsage: null,
       durationMs: 0,
       decisionDurationMs: 0,
       strategyDurationMs: 0,
       reviewDurationMs: 0,
       revisionDurationMs: 0,
+      gateDurationMs: 0,
+      escalatedDurationMs: 0,
       executionDurationMs: 0,
       error: '',
     };
@@ -559,19 +616,39 @@ export function apply(ctx) {
         let target = settings.complex;
         if (settings.enabled) {
           if (!isTarget(settings.decision)) throw new Error('configure the decision model first');
-          const decisionStart = Date.now();
-          const decision = await callModel(llm, settings.decision, {
-            system: DECISION_SYSTEM,
-            prompt: record.prompt,
-            maxTokens: DECISION_MAX_TOKENS,
-            signal,
-          });
-          record.decisionDurationMs = Date.now() - decisionStart;
-          record.decisionText = decision.text.slice(0, DECISION_TEXT_MAX_CHARS);
-          record.decisionUsage = decision.usage;
-          record.decisionProvider = settings.decision.provider;
-          record.decisionModel = settings.decision.model;
-          const parsed = parseDecision(decision.text);
+          let parsed = null;
+          const cached = decisionCache.get(record.prompt);
+          if (cached !== undefined) {
+            // LRU touch: delete and reinsert so the entry moves to the end.
+            decisionCache.delete(record.prompt);
+            decisionCache.set(record.prompt, cached);
+            parsed = cached;
+            record.decisionCached = true;
+            record.decisionProvider = settings.decision.provider;
+            record.decisionModel = settings.decision.model;
+          } else {
+            const decisionStart = Date.now();
+            const decision = await callModel(llm, settings.decision, {
+              system: DECISION_SYSTEM,
+              prompt: record.prompt,
+              maxTokens: DECISION_MAX_TOKENS,
+              signal,
+            });
+            record.decisionDurationMs = Date.now() - decisionStart;
+            record.decisionText = decision.text.slice(0, DECISION_TEXT_MAX_CHARS);
+            record.decisionUsage = decision.usage;
+            record.decisionProvider = settings.decision.provider;
+            record.decisionModel = settings.decision.model;
+            parsed = parseDecision(decision.text);
+            // Only parsed decisions enter the cache; failures stay uncached so
+            // the next identical prompt retries the classifier.
+            if (parsed !== null) {
+              if (decisionCache.size >= DECISION_CACHE_MAX) {
+                decisionCache.delete(decisionCache.keys().next().value);
+              }
+              decisionCache.set(record.prompt, parsed);
+            }
+          }
           // Fail closed: an unreadable decision keeps the strong model.
           record.route = parsed === null ? 'complex' : parsed.route;
           record.reason = parsed === null ? 'decision unparsed; kept the strong model' : parsed.reason;
@@ -591,6 +668,45 @@ export function apply(ctx) {
         record.executorModel = target.model;
         record.answer = answer.text.slice(0, ANSWER_MAX_CHARS);
         record.usage = answer.usage;
+        // FrugalGPT-style quality gate: when the cheap model answered, the
+        // decision model can judge the draft and escalate to the strong model.
+        // The gate only runs when escalation is possible (complex configured),
+        // which keeps the invariant: verdict "escalate" implies it happened.
+        if (settings.enabled && settings.routeEscalate && record.route === 'simple' && record.answer !== '' && isTarget(settings.complex)) {
+          const gateStart = Date.now();
+          const gate = await callModel(llm, settings.decision, {
+            system: ESCALATE_SYSTEM,
+            prompt: composeEscalatePrompt(record.prompt, record.answer),
+            maxTokens: REVIEW_MAX_TOKENS,
+            signal,
+          });
+          record.gateDurationMs = Date.now() - gateStart;
+          record.gateText = gate.text.slice(0, DECISION_TEXT_MAX_CHARS);
+          record.gateUsage = gate.usage;
+          const verdict = parseReview(gate.text);
+          if (verdict === null) {
+            record.gateVerdict = 'pass';
+            record.reason = 'quality check unparsed; kept the simple answer';
+          } else if (verdict.pass || verdict.feedback === '') {
+            record.gateVerdict = 'pass';
+            if (!verdict.pass) record.reason = 'quality check failed without specifics; kept the simple answer';
+          } else {
+            record.gateVerdict = 'escalate';
+            record.gateFeedback = verdict.feedback;
+            const escalateStart = Date.now();
+            const escalatedAnswer = await callModel(llm, settings.complex, {
+              prompt: record.prompt,
+              maxTokens: EXECUTION_MAX_TOKENS,
+              signal,
+            });
+            record.escalatedDurationMs = Date.now() - escalateStart;
+            record.escalated = true;
+            record.escalatedProvider = settings.complex.provider;
+            record.escalatedModel = settings.complex.model;
+            record.answer = escalatedAnswer.text.slice(0, ANSWER_MAX_CHARS);
+            record.escalatedUsage = escalatedAnswer.usage;
+          }
+        }
       }
     } catch (error) {
       record.route = 'error';
@@ -754,6 +870,22 @@ export function apply(ctx) {
           const message = error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500);
           writeResponse(res, message === 'payload-too-large' ? 413 : 200, { ok: false, error: message });
         }
+      },
+    },
+    {
+      kind: 'exact',
+      path: `${API}/export-history`,
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET' });
+          res.end();
+          return;
+        }
+        if (!isSameOrigin(req)) {
+          writeResponse(res, 403, { ok: false, error: 'forbidden' });
+          return;
+        }
+        writeResponse(res, 200, { ok: true, exportedAt: Date.now(), runs: history });
       },
     },
   ];

@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-11-23
+
+### Added
+
+- **Quality gate & escalate** (optional, route mode): the FrugalGPT half the
+  route mode was missing. When the cheap model answers, the decision model
+  judges the draft and escalates the task to the complex model when it falls
+  short. The gate only runs when the complex fallback is configured, so the
+  verdict "escalate" always means an escalation happened; unparseable or
+  feedback-less checks pass. The flow diagram draws the simple → complex
+  escalation link, result cards show the gate verdict, reason, raw check, and
+  per-stage timings, and stats gain an "escalated" counter. Route mode now
+  mirrors plan mode: execute + check + fallback.
+- **History export**: `GET /export-history` plus an Export button downloads
+  the full run records (prompts, decisions, strategies, reviews, gates,
+  answers, timings, usage) as JSON for offline auditing.
+- **Decision cache**: identical prompts skip the classifier (bounded in-process
+  LRU of 128 parsed decisions), so rerunning a prompt pays only execution.
+  Cache hits are marked on the run record.
+
+### Changed
+
+- Provider/model discovery is cached for 60 seconds: the panel refetches
+  `/state` after every run, and some providers hit the network to list models.
+- Planning tokens now include the quality-gate call; execution tokens include
+  the escalated re-run.
+
 ## [1.3.1] - 2026-11-23
 
 ### Fixed
