@@ -294,6 +294,29 @@ window.__ModuleLoader__.load({
       return String(error);
     }
 
+    /**
+     * The host sanitizes settings its own way, and an older host half may be
+     * running behind the refreshed client (the settings it returns lack the
+     * newer fields). Normalizing here keeps the panel rendering instead of
+     * crashing on undefined targets.
+     */
+    function normalizeSettings(value) {
+      const source = value === null || typeof value !== 'object' || Array.isArray(value) ? {} : value;
+      const target = (entry) => (entry !== null && typeof entry === 'object' && typeof entry.provider === 'string' && typeof entry.model === 'string'
+        ? { provider: entry.provider, model: entry.model }
+        : { provider: '', model: '' });
+      return {
+        enabled: typeof source.enabled === 'boolean' ? source.enabled : true,
+        mode: source.mode === 'plan' ? 'plan' : 'route',
+        planReview: source.planReview === true,
+        decision: target(source.decision),
+        complex: target(source.complex),
+        simple: target(source.simple),
+        strategy: target(source.strategy),
+        executor: target(source.executor),
+      };
+    }
+
     function totalTokens(usage) {
       if (usage === null || typeof usage !== 'object') return 0;
       if (Number.isFinite(usage.totalTokens)) return usage.totalTokens;
@@ -404,7 +427,9 @@ window.__ModuleLoader__.load({
     }
 
     function TargetPicker({ t, id, label, value, providers, models, onChange }) {
-      const modelList = Array.isArray(models[value.provider]) ? models[value.provider] : [];
+      // Belt and braces: a malformed settings payload must not crash the tree.
+      const current = value === null || typeof value !== 'object' ? { provider: '', model: '' } : value;
+      const modelList = Array.isArray(models[current.provider]) ? models[current.provider] : [];
       const providerOptions = providers.length === 0
         ? [h('option', { value: '', key: 'empty' }, t('noProviders'))]
         : [
@@ -417,14 +442,14 @@ window.__ModuleLoader__.load({
           h('select', {
             id: `mc-${id}-provider`,
             className: 'mc-select',
-            value: value.provider,
+            value: current.provider,
             onChange: (event) => onChange({ provider: event.target.value, model: '' }),
           }, providerOptions),
           h('select', {
             className: 'mc-select',
-            value: value.model,
-            disabled: value.provider === '',
-            onChange: (event) => onChange({ ...value, model: event.target.value }),
+            value: current.model,
+            disabled: current.provider === '',
+            onChange: (event) => onChange({ ...current, model: event.target.value }),
             'aria-label': `${label} ${t('model')}`,
           }, [
             h('option', { value: '', key: 'unset' }, t('unset')),
@@ -588,7 +613,7 @@ window.__ModuleLoader__.load({
         try {
           const response = await fetch(`${API}/state`, { cache: 'no-store' });
           const data = await response.json();
-          const nextSettings = data.settings !== null && typeof data.settings === 'object' ? data.settings : DEFAULT_SETTINGS;
+          const nextSettings = normalizeSettings(data.settings);
           settingsRef.current = nextSettings;
           setState({
             loading: false,
@@ -617,8 +642,9 @@ window.__ModuleLoader__.load({
           });
           const data = await response.json();
           if (data.ok === true) {
-            settingsRef.current = data.settings;
-            setState((current) => ({ ...current, settings: data.settings, error: '' }));
+            const saved = normalizeSettings(data.settings);
+            settingsRef.current = saved;
+            setState((current) => ({ ...current, settings: saved, error: '' }));
             setNotice(t('saved'));
           } else {
             setState((current) => ({ ...current, error: data.error !== undefined ? String(data.error) : 'save-failed' }));

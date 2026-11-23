@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-11-23
+
+### Fixed
+
+- White screen when the refreshed client ran against an older host half: the
+  browser can pick up a new `client.js` with nothing more than a page
+  refresh, but the host process keeps its old settings shape, so flipping to
+  plan mode fed `undefined` targets into the model pickers and crashed the
+  React tree. The client now normalizes every settings payload against the
+  full schema (`normalizeSettings`), and `TargetPicker` tolerates a missing
+  value; against an older host the panel degrades to route mode instead of
+  blanking.
+- New render smoke test (`test/client.mjs`) drives the whole component tree
+  with a stub React, audits both locale dictionaries against every `t()`
+  call, and pins the old-host white-screen repro as a regression case.
+
 ## [1.3.0] - 2026-11-22
 
 ### Changed

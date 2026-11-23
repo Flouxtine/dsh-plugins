@@ -9,6 +9,8 @@ Thanks for your interest in improving this plugin.
   `window.__ModuleLoader__.load`.
 - `lib/types/*.d.ts` — public type declarations for both halves.
 - `test/smoke.mjs` — host-half route smoke test driven by a fake context.
+- `test/client.mjs` — client-half render test: stub React, dictionary audit,
+  and a regression case for mixed client/host versions.
 - `locale/*.json` — panel metadata translations.
 - `cordis.patch.yml` — the bundle mount declaration DSH installs.
 - `icon.svg` — the icon shown in the plugin list.
@@ -34,6 +36,12 @@ Run the host-half route smoke test (no DSH installation required):
 
 ```sh
 node test/smoke.mjs
+```
+
+Run the client-half render test:
+
+```sh
+node test/client.mjs
 ```
 
 ## Code style
