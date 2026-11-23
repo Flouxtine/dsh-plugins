@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-11-23
+
+### Fixed
+
+- Settings saves merge instead of replacing wholesale: a partial or buggy
+  payload (the kind a crashed client can emit) can no longer wipe the models
+  that are already configured. Absent fields keep their current value;
+  present fields are sanitized as usual. Regression-tested: a `{mode}`
+  -only save keeps every configured target.
+
 ## [1.4.0] - 2026-11-23
 
 ### Added

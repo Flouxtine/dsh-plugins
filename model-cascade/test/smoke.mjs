@@ -389,12 +389,25 @@ assert.equal(calls.length - callsBeforeCache, 2, 'cached decision must skip one 
 assert.equal(calls[calls.length - 2].system, undefined, 'first call of a cache hit is the executor, not the router');
 assert.ok(calls[calls.length - 1].system.startsWith('You are the quality gate'), 'second call of a cache hit is the gate');
 
-// gate is skipped when the complex fallback is not configured
+// partial save must never wipe configured models (regression: a crashed
+// client once posted a partial payload and blanked every target)
+r = await call('POST', '/api/model-cascade/settings', {
+  host: 'x', origin: 'http://x', contentType: 'application/json',
+  body: JSON.stringify({ mode: 'plan' }),
+});
+assert.equal(r.json.ok, true);
+assert.equal(r.json.settings.mode, 'plan');
+assert.equal(r.json.settings.decision.provider, 'prov-a', 'partial save wiped the decision model');
+assert.deepEqual(r.json.settings.strategy, { provider: 'prov-a', model: 'prov-a-big' }, 'partial save wiped the strategy model');
+
+// gate is skipped when the complex fallback is not configured; with merge
+// semantics the fallback must be cleared explicitly
 r = await call('POST', '/api/model-cascade/settings', {
   host: 'x', origin: 'http://x', contentType: 'application/json',
   body: JSON.stringify({
     enabled: true, mode: 'route', routeEscalate: true,
     decision: { provider: 'prov-a', model: 'prov-a-big' },
+    complex: { provider: '', model: '' },
     simple: { provider: 'prov-b', model: 'prov-b-small' },
   }),
 });

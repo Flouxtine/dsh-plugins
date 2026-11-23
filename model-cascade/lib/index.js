@@ -812,7 +812,10 @@ export function apply(ctx) {
         }
         try {
           const parsed = JSON.parse((await readBody(req)) || '{}');
-          settings = sanitizeSettings(parsed);
+          // Merge, never replace: a partial or buggy payload must not wipe the
+          // models that are already configured. Absent fields keep their
+          // current value; present fields are sanitized as usual.
+          settings = sanitizeSettings({ ...settings, ...parsed });
           saveSettings();
           writeResponse(res, 200, { ok: true, settings });
         } catch (error) {
