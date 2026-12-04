@@ -537,11 +537,20 @@ function codeBuddyPaths() {
  * the only place this approval state reaches disk; the live decision itself
  * lives in the webview.
  *
+ * The log grows by roughly a thousand lines per hour per window while agents
+ * run, so no fixed tail is long enough: an approval that waits a few hours
+ * would scroll out and the panel would drop it exactly when the user has
+ * forgotten it. The parsed state is therefore kept across polls and each poll
+ * reads only the bytes appended since the previous one, remembered by offset.
+ * A file that shrank rotated, so reading restarts from the top of the fresh
+ * file with the parsed state kept as the base.
+ *
  * The state is per window (a conversation is bound to the window it opened in),
- * so every window of the newest launch is scanned and the last line wins.
- * Only the current, un-rotated log of each window is read, and only its tail,
- * to keep a frequent poll cheap.
+ * so every window of the newest launch keeps its own cache entry; caches of an
+ * older launch are dropped because that launch's dialogs are gone with it.
  */
+const codeBuddyLogCaches = new Map();
+
 function codeBuddyPendingApprovals(paths) {
   const launchDirs = listDir(paths.logs)
     .filter((name) => /^\d{8}T\d{6}$/.test(name))
@@ -550,11 +559,12 @@ function codeBuddyPendingApprovals(paths) {
   if (launchDir === undefined) return [];
 
   const windowRoot = join(paths.logs, launchDir);
-  const pendingByConversation = new Map();
-  const toolNames = new Map();
-  // `execute_command` tells the user nothing; the parsed `command` argument just
-  // above the confirmation request is what they actually need to judge.
-  const commands = new Map();
+  for (const cached of [...codeBuddyLogCaches.keys()]) {
+    if (!cached.startsWith(`${windowRoot}/`)) codeBuddyLogCaches.delete(cached);
+  }
+
+  const now = Date.now();
+  const approvals = [];
   for (const windowDir of listDir(windowRoot)) {
     if (!windowDir.startsWith('window')) continue;
     const logDir = join(windowRoot, windowDir, 'exthost', 'Tencent-Cloud.coding-copilot');
@@ -562,41 +572,120 @@ function codeBuddyPendingApprovals(paths) {
       // Only the live log; the rotated `*.N.log` files are earlier generations
       // whose approvals were already decided before this launch.
       if (file !== '腾讯云代码助手.log') continue;
-      for (const line of readTailLines(join(logDir, file), 2000)) {
-        const asked = line.match(/请求用户确认: (\S+) - ([^-]+?) -/);
-        if (asked !== null) {
-          toolNames.set(asked[1], asked[2].trim());
-          continue;
-        }
-        const argument = line.match(/参数解析完成: (\S+) - 参数: command - 值: (.+)$/);
-        if (argument !== null) {
-          // Long values are logged as `<string length=N> <preview>`; the length
-          // marker is log noise, the preview is the readable part.
-          const value = argument[2].replace(/^<string length=\d+>\s*/, '').trim();
-          commands.set(argument[1], value);
-          continue;
-        }
-        const changed = line.match(/pendingDialogToolIds changed: conversationId=(\S+?), ids=\[([^\]]*)\]/);
-        if (changed !== null) {
-          const ids = changed[2].trim() === '' ? [] : changed[2].split(',').map((id) => id.trim()).filter((id) => id !== '');
-          pendingByConversation.set(changed[1], ids);
+      const logPath = join(logDir, file);
+      let cache = codeBuddyLogCaches.get(logPath);
+      if (cache === undefined) {
+        cache = {
+          offset: 0,
+          pending: new Map(),
+          tools: new Map(),
+          commands: new Map(),
+          sinceById: new Map(),
+        };
+        codeBuddyLogCaches.set(logPath, cache);
+      }
+      for (const line of readNewLogLines(logPath, cache)) {
+        parseCodeBuddyLogLine(line, cache);
+      }
+      for (const [conversationId, ids] of cache.pending) {
+        for (const callId of ids) {
+          const since = cache.sinceById.get(callId) || now;
+          // A dialog dismissed without a logged resolution must not linger as
+          // a phantom reminder forever; CodeBuddy re-asks on the next launch.
+          if (now - since > APPROVAL_WINDOW_MS) continue;
+          approvals.push({
+            conversationId,
+            callId,
+            tool: cache.tools.get(callId) || 'tool approval',
+            command: cache.commands.get(callId) || '',
+            since,
+          });
         }
       }
     }
   }
+  return approvals;
+}
 
-  const approvals = [];
-  for (const [conversationId, ids] of pendingByConversation) {
-    for (const callId of ids) {
-      approvals.push({
-        conversationId,
-        callId,
-        tool: toolNames.get(callId) || 'tool approval',
-        command: commands.get(callId) || '',
-      });
+/**
+ * Log lines appended since the previous call, tracked by byte offset in
+ * `cache`. A partial trailing line is left unread and picked up next time,
+ * so a line is never parsed mid-write.
+ */
+function readNewLogLines(path, cache) {
+  let fd;
+  try {
+    fd = openSync(path, 'r');
+    const size = fstatSync(fd).size;
+    if (size < cache.offset) cache.offset = 0;
+    if (size === cache.offset) return [];
+    const chunk = Buffer.alloc(size - cache.offset);
+    readSync(fd, chunk, 0, chunk.length, cache.offset);
+    const text = chunk.toString('utf8');
+    const lastNewline = text.lastIndexOf('\n');
+    if (lastNewline === -1) return [];
+    cache.offset += lastNewline + 1;
+    return text.slice(0, lastNewline).split('\n');
+  } catch {
+    return [];
+  } finally {
+    try {
+      if (fd !== undefined) closeSync(fd);
+    } catch {
+      // A closed descriptor is all this best-effort read needs.
     }
   }
-  return approvals;
+}
+
+/** Fold one log line into a window's parsed approval state. */
+function parseCodeBuddyLogLine(line, cache) {
+  let match = line.match(/请求用户确认: (\S+) - ([^-]+?) -/);
+  if (match !== null) {
+    cache.tools.set(match[1], match[2].trim());
+    pruneLogCacheMap(cache.tools, cache.sinceById);
+    return;
+  }
+  match = line.match(/参数解析完成: (\S+) - 参数: command - 值: (.+)$/);
+  if (match !== null) {
+    // Long values are logged as `<string length=N> <preview>`; the length
+    // marker is log noise, the preview is the readable part.
+    const value = match[2].replace(/^<string length=\d+>\s*/, '').trim();
+    cache.commands.set(match[1], value);
+    pruneLogCacheMap(cache.commands, cache.sinceById);
+    return;
+  }
+  match = line.match(/pendingDialogToolIds changed: conversationId=(\S+?), ids=\[([^\]]*)\]/);
+  if (match === null) return;
+  const conversationId = match[1];
+  const ids = match[2].trim() === '' ? [] : match[2].split(',').map((id) => id.trim()).filter((id) => id !== '');
+  const previous = cache.pending.get(conversationId) || [];
+  cache.pending.set(conversationId, ids);
+  // Line head is `YYYY-MM-DD HH:MM:SS.mmm` in local time — the moment the
+  // wait started, which is worth reporting exactly instead of the poll time.
+  const stamp = line.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
+  const since = stamp !== null
+    ? new Date(Number(stamp[1]), Number(stamp[2]) - 1, Number(stamp[3]), Number(stamp[4]), Number(stamp[5]), Number(stamp[6])).getTime()
+    : Date.now();
+  for (const id of ids) cache.sinceById.set(id, since);
+  // A resolved call never comes back, so its lookup entries can go.
+  for (const id of previous) {
+    if (ids.includes(id)) continue;
+    cache.sinceById.delete(id);
+  }
+  pruneLogCacheMap(cache.sinceById, cache.sinceById);
+}
+
+/**
+ * Keep a parsed-state map bounded: entries for auto-approved calls would
+ * otherwise pile up for the life of the host. Calls still pending are always
+ * kept; `keep` is the pending set.
+ */
+function pruneLogCacheMap(map, keep) {
+  for (const key of map.keys()) {
+    if (map.size <= 256) break;
+    if (keep.has(key)) continue;
+    map.delete(key);
+  }
 }
 
 /** The extension names workspace history directories with base64url(path). */
@@ -754,7 +843,7 @@ const pendingApprovals = codeBuddyPendingApprovals(paths).map((pending) => ({
   id: `codebuddy:${pending.conversationId}:${pending.callId}`,
   tool: pending.tool,
   reason: pending.command !== '' ? pending.command : pending.tool,
-  since: now,
+  since: pending.since,
   sessionId: pending.conversationId,
 }));
 
