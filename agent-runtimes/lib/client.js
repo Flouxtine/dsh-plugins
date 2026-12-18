@@ -1657,7 +1657,9 @@ window.__ModuleLoader__.load({
       const now = useNow(CLOCK_MS);
       const [expanded, setExpanded] = useState({});
       const [hive, setHive] = useState(() => {
-        try { return localStorage.getItem(HIVE_KEY) === '1'; } catch { return false; }
+        // The honeycomb is the panel's default face; the key only remembers
+        // an explicit switch back to the card list.
+        try { return localStorage.getItem(HIVE_KEY) !== '0'; } catch { return true; }
       });
       const [hexPick, setHexPick] = useState(null);
       const toggleHive = () => setHive((on) => {
