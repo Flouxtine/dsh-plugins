@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
     const POLL_MS = 2500;
     const REMINDER_MS = 14000;
     const NOTIFY_KEY = 'dsh.local.agent-runtimes.notify';
+    const HIVE_KEY = 'dsh.local.agent-runtimes.hive';
     const CLOCK_MS = 15000;
 
     /** Bound once in apply(); components read it on every render. */
@@ -33,6 +34,7 @@ window.__ModuleLoader__.load({
         'header.notifyOn': 'Desktop notifications on',
         'header.intercept': 'Console approvals',
         'header.interceptOn': 'Console approvals on',
+        'header.hive': 'Honeycomb view',
         'header.offline': 'offline',
         'header.runtimes': '{count} runtimes',
         'header.pending': '{count} pending',
@@ -40,6 +42,7 @@ window.__ModuleLoader__.load({
         'stats.pending': 'Pending',
         'stats.sessions': 'Sessions',
         'approval.title': 'Needs your approval',
+        'hive.hint': 'Pick a cell to open that runtime\u2019s card.',
         'activity.title': 'Recent activity',
         'activity.empty': 'No activity recorded yet.',
         'activity.newSession': 'new session',
@@ -175,6 +178,7 @@ window.__ModuleLoader__.load({
         'header.notifyOn': '桌面通知已开启',
         'header.intercept': '控制台审批',
         'header.interceptOn': '控制台审批已开启',
+        'header.hive': '蜂巢视图',
         'header.offline': '离线',
         'header.runtimes': '{count} 个运行时',
         'header.pending': '{count} 项待处理',
@@ -182,6 +186,7 @@ window.__ModuleLoader__.load({
         'stats.pending': '待处理',
         'stats.sessions': '会话',
         'approval.title': '需要你审批',
+        'hive.hint': '点击蜂巢格展开对应运行时的卡片。',
         'activity.title': '最近动态',
         'activity.empty': '暂无动态。',
         'activity.newSession': '新会话',
@@ -361,6 +366,36 @@ window.__ModuleLoader__.load({
 
 .ar-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 300px) { .ar-stats { grid-template-columns: 1fr; } }
+
+/* Honeycomb view. Pointy-top hexagons tessellate when alternate rows shift by
+   half a cell plus the gap, and every row overlaps the previous one by a
+   quarter of the cell height. The clipped frame under each hex carries the
+   status ring; text sits on the same bg-layer-1 fill as the cards, so the
+   panel's existing contrast decisions keep holding. */
+.ar-hive { --hex-w: 124px; --hex-h: 143px; display: flex; flex-direction: column; align-items: center; padding: 6px 0 4px; }
+.ar-hiveRow { display: flex; gap: 4px; justify-content: center; }
+.ar-hiveRow + .ar-hiveRow { margin-top: calc(var(--hex-h) * -0.25); }
+.ar-hiveRow:nth-child(even) { margin-left: calc((var(--hex-w) + 4px) / 2); }
+@media (max-width: 560px) {
+  .ar-hiveRow { flex-wrap: wrap; }
+  .ar-hiveRow + .ar-hiveRow { margin-top: 4px; }
+  .ar-hiveRow:nth-child(even) { margin-left: 0; }
+}
+.ar-hexBtn { appearance: none; width: var(--hex-w); height: var(--hex-h); padding: 0; border: 0; background: none; cursor: pointer; flex: none; }
+.ar-hexBtn:focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 3px; }
+.ar-hexBtn--absent { opacity: 0.55; }
+.ar-hexFrame { width: 100%; height: 100%; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--dsw-alias-border-l2); display: flex; }
+.ar-hexFrame--running { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 65%, var(--dsw-alias-border-l2)); }
+.ar-hexFrame--waiting { background: var(--dsw-alias-state-warn-primary); }
+.ar-hexFrame--error { background: var(--dsw-alias-state-error-primary); }
+.ar-hexFrame--stopped { background: var(--dsw-alias-state-idle-primary); }
+.ar-hexBtn--on .ar-hexFrame { background: var(--dsw-alias-brand-primary); }
+.ar-hex { flex: 1 1 auto; margin: 2.5px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 16px 20px; min-width: 0; }
+.ar-hexName { font-weight: 650; font-size: 12px; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-hexMeta { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.25; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-hexWarn { color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary)); font-weight: 650; }
+.ar-hiveWrap { display: flex; flex-direction: column; gap: 10px; }
+.ar-hiveHint { color: var(--dsw-alias-label-secondary); font-size: 12px; text-align: center; padding: 6px 0 2px; }
 .ar-stat { border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
 .ar-statLabel { color: var(--dsw-alias-label-secondary); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-statValue { font-size: 20px; font-weight: 650; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
@@ -1571,11 +1606,64 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    function HiveHex(props) {
+      const { runtime, selected, onSelect } = props;
+      const status = runtimeStatusKey(runtime.status);
+      const sessions = Array.isArray(runtime.sessions) ? runtime.sessions : [];
+      const approvals = Array.isArray(runtime.approvals) ? runtime.approvals : [];
+      // The visible cells are compact; the label carries the whole picture so
+      // a screen reader never has to infer it from the geometry.
+      const label = [runtime.name, t(`status.${status}`), `${sessions.length} ${t('stats.sessions')}`]
+        .concat(approvals.length > 0 ? [`${approvals.length} ${t('stats.pending')}`] : [])
+        .join(', ');
+      return h('button', {
+        type: 'button',
+        className: `ar-hexBtn${selected ? ' ar-hexBtn--on' : ''}${runtime.installed !== true ? ' ar-hexBtn--absent' : ''}`,
+        onClick: () => { onSelect(runtime.id); },
+        'aria-pressed': selected === true,
+        'aria-label': label,
+        title: label,
+      }, h('div', { className: `ar-hexFrame ar-hexFrame--${status}` }, h('div', { className: 'ar-hex' }, [
+        h('span', { className: 'ar-hexName', key: 'name' }, runtime.name),
+        h(Pill, { status, key: 'pill' }),
+        h('span', { className: 'ar-hexMeta', key: 'sessions' }, `${sessions.length} ${t('stats.sessions')}`),
+        approvals.length > 0
+          ? h('span', { className: 'ar-hexMeta ar-hexWarn', key: 'approvals' }, `${approvals.length} ${t('stats.pending')}`)
+          : null,
+      ])));
+    }
+
+    function Hive(props) {
+      const { runtimes, selectedId, onSelect } = props;
+      // Four cells per row keep the comb compact for the mainstream runtimes
+      // plus absent ones; extra rows tessellate on their own.
+      const stride = 4;
+      const rows = [];
+      for (let index = 0; index < runtimes.length; index += stride) {
+        rows.push(runtimes.slice(index, index + stride));
+      }
+      return h('div', { className: 'ar-hive', key: 'hive' },
+        rows.map((row, rowIndex) => h('div', { className: 'ar-hiveRow', key: `row-${rowIndex}` },
+          row.map((runtime) => h(HiveHex, {
+            key: runtime.id, runtime,
+            selected: selectedId === runtime.id,
+            onSelect: (id) => { onSelect(id); },
+          })))));
+    }
+
     function ConsolePanel(props) {
       const { ctx, useSessions } = props;
       const storeState = useStore();
       const now = useNow(CLOCK_MS);
       const [expanded, setExpanded] = useState({});
+      const [hive, setHive] = useState(() => {
+        try { return localStorage.getItem(HIVE_KEY) === '1'; } catch { return false; }
+      });
+      const [hexPick, setHexPick] = useState(null);
+      const toggleHive = () => setHive((on) => {
+        try { localStorage.setItem(HIVE_KEY, on ? '0' : '1'); } catch { /* ignore */ }
+        return !on;
+      });
       // The slot's session hook carries the titles; `ctx.sessions.list` on the
       // Client has no snapshot reader.
       const sessionState = (useSessions || noopUseSessions)((state) => state);
@@ -1593,6 +1681,7 @@ window.__ModuleLoader__.load({
       const snapshotAge = now - (storeState.snapshot.now || 0);
       const accessibility = storeState.snapshot.accessibility === true;
       const runningCount = installed.filter((runtime) => runtime.status === 'running' || runtime.status === 'waiting').length;
+      const hivePick = [...ordered, ...absent].find((runtime) => runtime.id === hexPick) || null;
       const sessionCount = installed.reduce((total, runtime) => total + (Array.isArray(runtime.sessions) ? runtime.sessions.length : 0), 0);
 
       const sessionTitles = useMemo(() => {
@@ -1681,6 +1770,15 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ar-headerActions', key: 'actions' }, [
             h('button', {
               type: 'button',
+              className: `ar-iconBtn${hive ? ' ar-iconBtn--on' : ''}`,
+              key: 'hive',
+              title: t('header.hive'),
+              'aria-label': t('header.hive'),
+              'aria-pressed': hive === true,
+              onClick: () => { setHexPick(null); toggleHive(); },
+            }, hive ? '⬢' : '⬡'),
+            h('button', {
+              type: 'button',
               className: `ar-iconBtn${storeState.snapshot.intercept === true ? ' ar-iconBtn--on' : ''}`,
               key: 'intercept',
               title: storeState.snapshot.intercept === true ? t('header.interceptOn') : t('header.intercept'),
@@ -1734,26 +1832,44 @@ window.__ModuleLoader__.load({
               h('div', { className: 'ar-emptyTitle', key: 'title' }, t('empty.title')),
               h('div', { key: 'body' }, t('empty.body')),
             ])
-            : h('div', { className: 'ar-grid', key: 'grid' }, [
-              ...ordered.map((runtime) => (runtime.id === 'axon'
-                ? h(AxonCard, { key: runtime.id, runtime, now })
-                : h(RuntimeCard, {
+            : (hive
+              ? h('div', { className: 'ar-hiveWrap', key: 'hiveWrap' }, [
+                h(Hive, {
+                  key: 'hive', runtimes: [...ordered, ...absent], selectedId: hexPick,
+                  onSelect: (id) => { setHexPick((current) => (current === id ? null : id)); },
+                }),
+                hivePick === null
+                  ? h('div', { className: 'ar-hiveHint', key: 'hint' }, t('hive.hint'))
+                  : (hivePick.id === 'axon'
+                    ? h(AxonCard, { key: hivePick.id, runtime: hivePick, now })
+                    : h(RuntimeCard, {
+                      key: hivePick.id, runtime: hivePick, now, expanded: true,
+                      sessionTitle: titleOf,
+                      onToggle: () => { setHexPick(null); },
+                      onOpen: (target, session) => { void open(target, session); },
+                      onInterrupt: (target, session) => { void interrupt(target, session); },
+                    })),
+              ])
+              : h('div', { className: 'ar-grid', key: 'grid' }, [
+                ...ordered.map((runtime) => (runtime.id === 'axon'
+                  ? h(AxonCard, { key: runtime.id, runtime, now })
+                  : h(RuntimeCard, {
+                    key: runtime.id, runtime, now,
+                    expanded: expanded[runtime.id] === true,
+                    sessionTitle: titleOf,
+                    onToggle: toggle,
+                    onOpen: (target, session) => { void open(target, session); },
+                    onInterrupt: (target, session) => { void interrupt(target, session); },
+                  }))),
+                ...absent.map((runtime) => h(RuntimeCard, {
                   key: runtime.id, runtime, now,
-                  expanded: expanded[runtime.id] === true,
+                  expanded: false,
                   sessionTitle: titleOf,
-                  onToggle: toggle,
-                  onOpen: (target, session) => { void open(target, session); },
-                  onInterrupt: (target, session) => { void interrupt(target, session); },
-                }))),
-              ...absent.map((runtime) => h(RuntimeCard, {
-                key: runtime.id, runtime, now,
-                expanded: false,
-                sessionTitle: titleOf,
-                onToggle: () => {},
-                onOpen: () => {},
-                onInterrupt: () => {},
-              })),
-            ]),
+                  onToggle: () => {},
+                  onOpen: () => {},
+                  onInterrupt: () => {},
+                })),
+              ])),
           h(ActivityFeed, {
             key: 'activity',
             events: Array.isArray(storeState.snapshot.activity) ? storeState.snapshot.activity : [],
