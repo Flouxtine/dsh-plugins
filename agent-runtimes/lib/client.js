@@ -325,7 +325,7 @@ window.__ModuleLoader__.load({
 .ar-meta { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-headerActions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
 .ar-message { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 7px 10px; font-size: 12px; }
-.ar-scroll { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; padding: 10px 12px 18px; display: flex; flex-direction: column; gap: 10px; }
+.ar-scroll { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; padding: 10px 12px 18px; display: flex; flex-direction: column; gap: 10px; container-type: inline-size; }
 .ar-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 34px 18px; text-align: center; color: var(--dsw-alias-label-secondary); }
 .ar-emptyTitle { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 
@@ -371,20 +371,29 @@ window.__ModuleLoader__.load({
    half a cell plus the gap, and every row overlaps the previous one by a
    quarter of the cell height. The clipped frame under each hex carries the
    status ring; text sits on the same bg-layer-1 fill as the cards, so the
-   panel's existing contrast decisions keep holding. */
+   panel's existing contrast decisions keep holding.
+
+   The overlap makes the rectangular buttons interlock, so a later row's
+   button would swallow clicks aimed at the visible tip of the row above it.
+   The button therefore ignores the pointer entirely and its clipped frame —
+   the hexagon itself — takes the hit, bubbling back up to the button. */
 .ar-hive { --hex-w: 124px; --hex-h: 143px; display: flex; flex-direction: column; align-items: center; padding: 6px 0 4px; }
 .ar-hiveRow { display: flex; gap: 4px; justify-content: center; }
 .ar-hiveRow + .ar-hiveRow { margin-top: calc(var(--hex-h) * -0.25); }
 .ar-hiveRow:nth-child(even) { margin-left: calc((var(--hex-w) + 4px) / 2); }
-@media (max-width: 560px) {
+/* Wrap below the width the widest row (four cells plus the even-row indent)
+   actually needs, measured on the panel itself — a viewport media query would
+   test the window, not the column the panel lives in. */
+@container (max-width: 580px) {
   .ar-hiveRow { flex-wrap: wrap; }
   .ar-hiveRow + .ar-hiveRow { margin-top: 4px; }
   .ar-hiveRow:nth-child(even) { margin-left: 0; }
 }
-.ar-hexBtn { appearance: none; width: var(--hex-w); height: var(--hex-h); padding: 0; border: 0; background: none; cursor: pointer; flex: none; }
-.ar-hexBtn:focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 3px; }
+.ar-hexBtn { appearance: none; width: var(--hex-w); height: var(--hex-h); padding: 0; border: 0; background: none; cursor: pointer; flex: none; position: relative; pointer-events: none; }
+.ar-hexBtn:focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 3px; z-index: 1; }
 .ar-hexBtn--absent { opacity: 0.55; }
-.ar-hexFrame { width: 100%; height: 100%; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--dsw-alias-border-l2); display: flex; }
+.ar-hexFrame { width: 100%; height: 100%; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--dsw-alias-border-l2); display: flex; pointer-events: auto; cursor: pointer; }
+.ar-hexFrame:hover .ar-hex { background: var(--dsw-alias-bg-layer-2); }
 .ar-hexFrame--running { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 65%, var(--dsw-alias-border-l2)); }
 .ar-hexFrame--waiting { background: var(--dsw-alias-state-warn-primary); }
 .ar-hexFrame--error { background: var(--dsw-alias-state-error-primary); }
@@ -1845,7 +1854,8 @@ window.__ModuleLoader__.load({
                   : (hivePick.id === 'axon'
                     ? h(AxonCard, { key: hivePick.id, runtime: hivePick, now })
                     : h(RuntimeCard, {
-                      key: hivePick.id, runtime: hivePick, now, expanded: true,
+                      key: hivePick.id, runtime: hivePick, now,
+                      expanded: hivePick.installed === true,
                       sessionTitle: titleOf,
                       onToggle: () => { setHexPick(null); },
                       onOpen: (target, session) => { void open(target, session); },
