@@ -376,9 +376,14 @@ window.__ModuleLoader__.load({
    The overlap makes the rectangular buttons interlock, so a later row's
    button would swallow clicks aimed at the visible tip of the row above it.
    The button therefore ignores the pointer entirely and its clipped frame —
-   the hexagon itself — takes the hit, bubbling back up to the button. */
-.ar-hive { --hex-w: 124px; --hex-h: 143px; display: flex; flex-direction: column; align-items: center; padding: 6px 0 4px; }
-.ar-hiveRow { display: flex; gap: 4px; justify-content: center; }
+   the hexagon itself — takes the hit, bubbling back up to the button.
+
+   Rows align to the left and only the whole comb centres. Centring each row
+   as well shifts a short row by its own midpoint, which lands its hexes on
+   the tips of the row above instead of between them — the hexagons then
+   overlap, and a click on a tip opened the runtime below it. */
+.ar-hive { --hex-w: 124px; --hex-h: 143px; display: flex; flex-direction: column; align-items: flex-start; width: fit-content; margin: 0 auto; padding: 6px 0 4px; }
+.ar-hiveRow { display: flex; gap: 4px; }
 .ar-hiveRow + .ar-hiveRow { margin-top: calc(var(--hex-h) * -0.25); }
 .ar-hiveRow:nth-child(even) { margin-left: calc((var(--hex-w) + 4px) / 2); }
 /* Wrap below the width the widest row (four cells plus the even-row indent)
