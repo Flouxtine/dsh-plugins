@@ -41,6 +41,8 @@ window.__ModuleLoader__.load({
         'stats.running': 'Running',
         'stats.pending': 'Pending',
         'stats.sessions': 'Sessions',
+        'credits.today': 'Today {n}',
+        'credits.week': '7-day {n}',
         'approval.title': 'Needs your approval',
         'hive.hint': 'Pick a cell to open that runtime\u2019s card.',
         'activity.title': 'Recent activity',
@@ -185,6 +187,8 @@ window.__ModuleLoader__.load({
         'stats.running': '运行中',
         'stats.pending': '待处理',
         'stats.sessions': '会话',
+        'credits.today': '今日 {n}',
+        'credits.week': '7日 {n}',
         'approval.title': '需要你审批',
         'hive.hint': '点击蜂巢格展开对应运行时的卡片。',
         'activity.title': '最近动态',
@@ -765,6 +769,20 @@ window.__ModuleLoader__.load({
       return String(count);
     }
 
+    /** Credits stay exact below a hundred and compress above a thousand. */
+    function formatCredits(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '';
+      if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
+      if (value >= 100) return String(Math.round(value));
+      return value.toFixed(1);
+    }
+
+    /** Only WorkBuddy writes its credit spend to a file the host can read. */
+    function creditUseOf(runtime) {
+      const extra = runtime !== null && typeof runtime === 'object' && runtime.extra !== null && typeof runtime.extra === 'object' ? runtime.extra : null;
+      return extra !== null && extra.creditUse !== null && typeof extra.creditUse === 'object' ? extra.creditUse : null;
+    }
+
     function runtimeStatusKey(status) {
       if (status === 'working') return 'running';
       if (status === 'running' || status === 'waiting' || status === 'error' || status === 'absent' || status === 'stopped') return status;
@@ -1087,6 +1105,13 @@ window.__ModuleLoader__.load({
         if (active.cwd !== '') meta.push(active.cwd);
         const when = formatRelative(active.lastActivityAt || active.updatedAt, now);
         if (when !== '') meta.push(when);
+      }
+      const creditUse = creditUseOf(runtime);
+      if (creditUse !== null) {
+        const creditToday = formatCredits(creditUse.today);
+        const creditWeek = formatCredits(creditUse.week);
+        if (creditToday !== '') meta.push(t('credits.today', { n: creditToday }));
+        if (creditWeek !== '') meta.push(t('credits.week', { n: creditWeek }));
       }
 
       const dispatchable = runtime.id !== 'dsh' && runtime.id !== 'axon' && runtime.installed === true;
@@ -1627,7 +1652,10 @@ window.__ModuleLoader__.load({
       const approvals = Array.isArray(runtime.approvals) ? runtime.approvals : [];
       // The visible cells are compact; the label carries the whole picture so
       // a screen reader never has to infer it from the geometry.
+      const creditUse = creditUseOf(runtime);
+      const creditToday = creditUse !== null ? formatCredits(creditUse.today) : '';
       const label = [runtime.name, t(`status.${status}`), `${sessions.length} ${t('stats.sessions')}`]
+        .concat(creditToday !== '' ? [t('credits.today', { n: creditToday })] : [])
         .concat(approvals.length > 0 ? [`${approvals.length} ${t('stats.pending')}`] : [])
         .join(', ');
       return h('button', {
@@ -1641,6 +1669,9 @@ window.__ModuleLoader__.load({
         h('span', { className: 'ar-hexName', key: 'name' }, runtime.name),
         h(Pill, { status, key: 'pill' }),
         h('span', { className: 'ar-hexMeta', key: 'sessions' }, `${sessions.length} ${t('stats.sessions')}`),
+        creditToday !== ''
+          ? h('span', { className: 'ar-hexMeta', key: 'credits' }, t('credits.today', { n: creditToday }))
+          : null,
         approvals.length > 0
           ? h('span', { className: 'ar-hexMeta ar-hexWarn', key: 'approvals' }, `${approvals.length} ${t('stats.pending')}`)
           : null,

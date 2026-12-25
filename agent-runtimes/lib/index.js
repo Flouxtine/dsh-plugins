@@ -421,17 +421,49 @@ async function collectWorkBuddy() {
       automations = [];
     }
     try {
-      usage = await querySqlite(paths.db, 'SELECT session_id, used, size FROM session_usage');
+      usage = await querySqlite(paths.db, 'SELECT session_id, used, size, updated_at, credit_json FROM session_usage');
     } catch {
       usage = [];
     }
   }
 
+  // credit_json accumulates one entry per billable request (id → credits), so
+  // a session's spend is the sum of its values. The row's updated_at is when
+  // the last request landed, which drives the day and week rollups; the quota
+  // itself lives on the account server, so the panel can only report the
+  // spend, never the balance.
   const usageById = new Map();
+  let creditToday = 0;
+  let creditWeek = 0;
+  let creditTotal = 0;
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  const dayStartMs = midnight.getTime();
+  const weekStartMs = now - 7 * 24 * 60 * 60 * 1000;
   for (const row of usage) {
-    if (typeof row.session_id === 'string' && typeof row.used === 'number') {
-      usageById.set(row.session_id, { tokens: row.used, context: typeof row.size === 'number' ? row.size : 0 });
+    if (typeof row.session_id !== 'string' || typeof row.used !== 'number') continue;
+    let credits = 0;
+    if (typeof row.credit_json === 'string' && row.credit_json !== '') {
+      try {
+        const parsed = JSON.parse(row.credit_json);
+        if (parsed !== null && typeof parsed === 'object') {
+          for (const value of Object.values(parsed)) {
+            if (typeof value === 'number' && value > 0) credits += value;
+          }
+        }
+      } catch {
+        credits = 0;
+      }
     }
+    const usageAt = typeof row.updated_at === 'number' ? row.updated_at : 0;
+    usageById.set(row.session_id, {
+      tokens: row.used,
+      context: typeof row.size === 'number' ? row.size : 0,
+      credits,
+    });
+    creditTotal += credits;
+    if (usageAt >= dayStartMs) creditToday += credits;
+    if (usageAt >= weekStartMs) creditWeek += credits;
   }
 
   const rows = normalizeRows(sessions, (row) => ({
@@ -446,6 +478,7 @@ async function collectWorkBuddy() {
     unread: Boolean(row.unread),
     tokens: (typeof row.id === 'string' ? usageById.get(row.id) : undefined)?.tokens || 0,
     context: (typeof row.id === 'string' ? usageById.get(row.id) : undefined)?.context || 0,
+    credits: Math.round(((typeof row.id === 'string' ? usageById.get(row.id) : undefined)?.credits || 0) * 100) / 100,
     kind: 'session',
   })).filter((row) => row.sessionId !== '');
 
@@ -496,6 +529,17 @@ async function collectWorkBuddy() {
       ? 'running'
       : (active !== null && active.status === 'error' ? 'error' : (running ? 'idle' : 'stopped'));
 
+  const extra = heartbeat !== null
+    ? { heartbeatAt: heartbeat.lastHeartbeat || heartbeat.updatedAt || 0, pid: heartbeat.pid }
+    : {};
+  if (creditTotal > 0) {
+    extra.creditUse = {
+      today: Math.round(creditToday * 100) / 100,
+      week: Math.round(creditWeek * 100) / 100,
+      total: Math.round(creditTotal * 100) / 100,
+    };
+  }
+
   return {
     id: 'workbuddy',
     name: 'WorkBuddy',
@@ -505,9 +549,7 @@ async function collectWorkBuddy() {
     active,
     sessions: rows.slice(0, 12),
     approvals,
-    extra: heartbeat !== null
-      ? { heartbeatAt: heartbeat.lastHeartbeat || heartbeat.updatedAt || 0, pid: heartbeat.pid }
-      : {},
+    extra,
   };
 }
 
