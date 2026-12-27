@@ -1725,6 +1725,35 @@ function advanceChains(ctx) {
 }
 
 /** A spawned Harness session settles once its turn closes after dispatch. */
+/**
+ * The deck's result preview follows the subagent seam's canonical rule: the
+ * last non-empty assistant message wins, else the accumulated stream text.
+ * Only text blocks carry preview text; tool calls do not.
+ */
+function dshTaskReply(events, since) {
+  let messageText = '';
+  let streamText = '';
+  for (const event of events) {
+    if (typeof event.time === 'number' && event.time < since) continue;
+    if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') continue;
+    const data = event.data !== null && typeof event.data === 'object' ? event.data : null;
+    if (event.type === 'assistant/message' && data !== null && data.message !== null && typeof data.message === 'object') {
+      const content = Array.isArray(data.message.content) ? data.message.content : [];
+      const text = content
+        .filter((block) => block !== null && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join('');
+      if (text !== '') messageText = text;
+    }
+    if (data !== null && Array.isArray(data.stream)) {
+      for (const piece of data.stream) {
+        if (piece !== null && typeof piece === 'object' && typeof piece.text === 'string') streamText += piece.text;
+      }
+    }
+  }
+  return messageText !== '' ? messageText : streamText;
+}
+
 function settleDshTasks(ctx) {
   const state = readOrchestration();
   const pending = state.tasks.filter((task) => task.runtimeId === 'dsh'
@@ -1753,14 +1782,16 @@ function settleDshTasks(ctx) {
       continue;
     }
     let answered = false;
+    let reply = '';
     try {
       const events = session.ownEvents();
       answered = events.some((event) => (event.time || 0) >= task.startedAt);
+      reply = dshTaskReply(events, task.startedAt);
     } catch {
       answered = false;
     }
     if (!answered) continue;
-    updateTask(task.id, { status: 'done', finishedAt: Date.now() });
+    updateTask(task.id, { status: 'done', finishedAt: Date.now(), result: reply.slice(0, 600) });
   }
 }
 
