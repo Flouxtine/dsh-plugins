@@ -1282,6 +1282,208 @@ async function collectDsh(ctx) {
 /* snapshot                                                            */
 /* ------------------------------------------------------------------ */
 
+/* ----------------------------- Orca -------------------------------- */
+
+function orcaPaths() {
+  const dir = join(HOME, 'Library', 'Application Support', 'orca');
+  return {
+    dir,
+    app: '/Applications/Orca.app',
+    usage: join(dir, 'orca-usage-readings.json'),
+    worktrees: join(dir, 'orca-usage-worktree-history.json'),
+    stats: join(dir, 'orca-stats.json'),
+    terminals: join(dir, 'terminal-history'),
+  };
+}
+
+/* Terminal-history dirs are URL-encoded `${worktreeId}::${path}@@${terminal}`;
+   companion hex-named dirs carry a meta.json naming the same worktree. A
+   worktree is live while any of its terminal files was just written. */
+function orcaTerminalActivity(paths) {
+  const perWorktree = new Map();
+  for (const entry of listDir(paths.terminals)) {
+    const dirPath = join(paths.terminals, entry);
+    const meta = readJsonFile(join(dirPath, 'meta.json'));
+    let worktreeId = null;
+    if (meta !== null && typeof meta.worktreeId === 'string') {
+      worktreeId = meta.worktreeId;
+    } else {
+      try {
+        const decoded = decodeURIComponent(entry);
+        const cut = decoded.indexOf('::');
+        if (cut > 0) worktreeId = decoded.slice(0, cut);
+      } catch {
+        // A malformed name simply has no owning worktree.
+      }
+    }
+    if (worktreeId === null) continue;
+    let last = mtimeMs(dirPath);
+    for (const file of listDir(dirPath)) {
+      const fileMs = mtimeMs(join(dirPath, file));
+      if (fileMs > last) last = fileMs;
+    }
+    const current = perWorktree.get(worktreeId) || { last: 0, terminals: 0 };
+    perWorktree.set(worktreeId, {
+      last: Math.max(current.last, last),
+      terminals: current.terminals + 1,
+    });
+  }
+  return perWorktree;
+}
+
+/* Keys are `profile|provider|workspace|feature`; points are
+   `[unixSeconds, used, windowEndUnixSeconds]`. Orca itself never labels the
+   numbers beyond the feature name, so neither do we. */
+function orcaUsage(paths) {
+  const parsed = readJsonFile(paths.usage);
+  if (parsed === null || parsed.series === null || typeof parsed.series !== 'object') return [];
+  const out = [];
+  for (const [key, series] of Object.entries(parsed.series)) {
+    const parts = key.split('|');
+    if (parts.length < 4 || series === null || typeof series !== 'object' || !Array.isArray(series.points) || series.points.length === 0) continue;
+    const latest = series.points[series.points.length - 1];
+    // A zero reading carries no signal; the freshest non-zero feature first.
+    if (!Array.isArray(latest) || typeof latest[1] !== 'number' || latest[1] === 0) continue;
+    out.push({
+      provider: parts[1],
+      feature: parts[3],
+      used: latest[1],
+      resetAt: typeof latest[2] === 'number' ? latest[2] * 1000 : 0,
+    });
+  }
+  return out.sort((a, b) => b.used - a.used);
+}
+
+async function collectOrca() {
+  const paths = orcaPaths();
+  const installed = pathExists(paths.dir) || pathExists(paths.app);
+  if (!installed) return absentRuntime('orca', 'Orca');
+
+  const now = Date.now();
+  // The desktop app can be closed while its daemon keeps serving terminals,
+  // so the daemon — not the app — is what "running" means here.
+  const running = await isRunning('orca/daemon');
+
+  const perWorktree = orcaTerminalActivity(paths);
+  let terminals = 0;
+  for (const info of perWorktree.values()) terminals += info.terminals;
+
+  const history = readJsonFile(paths.worktrees);
+  const entries = history !== null && Array.isArray(history.worktrees) ? history.worktrees : [];
+  const rows = [];
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string' || entry[0] === '') continue;
+    const key = entry[0];
+    const cut = key.indexOf('::');
+    const id = cut > 0 ? key.slice(0, cut) : key;
+    const cwd = cut > 0 ? key.slice(cut + 2) : '';
+    const info = perWorktree.get(id);
+    const last = info !== undefined ? info.last : 0;
+    const name = typeof entry[1] === 'string' && entry[1] !== ''
+      ? entry[1]
+      : (cwd.split('/').pop() || 'worktree');
+    rows.push({
+      sessionId: key,
+      title: name,
+      status: last > 0 && now - last < LIVE_FILE_MS ? 'running' : 'idle',
+      model: '',
+      cwd,
+      updatedAt: last,
+      lastActivityAt: last,
+      permissionMode: '',
+      unread: false,
+      tokens: 0,
+      context: 0,
+      credits: 0,
+      kind: 'worktree',
+    });
+  }
+  rows.sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0));
+
+  const active = rows.find((row) => row.status === 'running') || null;
+  const stats = readJsonFile(paths.stats);
+  const extra = { usage: orcaUsage(paths), terminals };
+  if (stats !== null && stats.aggregates !== null && typeof stats.aggregates === 'object'
+    && typeof stats.aggregates.totalAgentsSpawned === 'number') {
+    extra.agentsSpawned = stats.aggregates.totalAgentsSpawned;
+  }
+
+  return {
+    id: 'orca',
+    name: 'Orca',
+    installed: true,
+    running,
+    status: active !== null ? 'running' : (running ? 'idle' : 'stopped'),
+    active,
+    sessions: rows.slice(0, 12),
+    approvals: [],
+    extra,
+  };
+}
+
+/* ----------------------------- Alma -------------------------------- */
+
+function almaPaths() {
+  const dir = join(HOME, 'Library', 'Application Support', 'alma');
+  return {
+    dir,
+    app: '/Applications/Alma.app',
+    db: join(dir, 'chat_threads.db'),
+  };
+}
+
+async function collectAlma() {
+  const paths = almaPaths();
+  // The data directory outlives the app bundle (an update can remove the
+  // bundle for minutes), so either one counts as installed.
+  const installed = pathExists(paths.dir) || pathExists(paths.app);
+  if (!installed) return absentRuntime('alma', 'Alma');
+
+  const running = await isRunning('Alma.app');
+
+  let threads = [];
+  if (pathExists(paths.db)) {
+    try {
+      threads = await querySqlite(paths.db, [
+        'SELECT id, title, model, is_generating, updated_at FROM chat_threads',
+        'ORDER BY updated_at DESC LIMIT 12',
+      ].join(' '));
+    } catch {
+      threads = [];
+    }
+  }
+
+  const rows = normalizeRows(threads, (row) => ({
+    sessionId: typeof row.id === 'string' ? row.id : '',
+    title: typeof row.title === 'string' && row.title !== '' ? row.title : 'Thread',
+    status: row.is_generating === 1 || row.is_generating === true ? 'running' : 'idle',
+    model: typeof row.model === 'string' ? row.model : '',
+    cwd: '',
+    updatedAt: Date.parse(typeof row.updated_at === 'string' ? row.updated_at : '') || 0,
+    lastActivityAt: Date.parse(typeof row.updated_at === 'string' ? row.updated_at : '') || 0,
+    permissionMode: '',
+    unread: false,
+    tokens: 0,
+    context: 0,
+    credits: 0,
+    kind: 'thread',
+  })).filter((row) => row.sessionId !== '');
+
+  const active = rows.find((row) => row.status === 'running') || null;
+
+  return {
+    id: 'alma',
+    name: 'Alma',
+    installed: true,
+    running,
+    status: active !== null ? 'running' : (running ? 'idle' : 'stopped'),
+    active,
+    sessions: rows,
+    approvals: [],
+    extra: {},
+  };
+}
+
 const COLLECTORS = [
   { id: 'workbuddy', name: 'WorkBuddy', app: '/Applications/WorkBuddy.app', collect: () => collectWorkBuddy() },
   { id: 'codebuddy', name: 'CodeBuddy CN', app: '/Applications/CodeBuddy CN.app', collect: () => collectCodeBuddy() },
@@ -1289,6 +1491,8 @@ const COLLECTORS = [
   { id: 'cursor', name: 'Cursor', app: '/Applications/Cursor.app', collect: () => collectCursor() },
   { id: 'dsh', name: 'DeepSeek Harness', app: '', collect: (ctx) => collectDsh(ctx) },
   { id: 'axon', name: 'Axon', app: '', collect: (ctx) => collectAxon(ctx) },
+  { id: 'orca', name: 'Orca', app: '/Applications/Orca.app', collect: () => collectOrca() },
+  { id: 'alma', name: 'Alma', app: '/Applications/Alma.app', collect: () => collectAlma() },
 ];
 
 async function collectSnapshot(ctx) {

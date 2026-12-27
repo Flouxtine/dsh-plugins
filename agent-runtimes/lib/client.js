@@ -500,6 +500,8 @@ window.__ModuleLoader__.load({
       cursor: { letter: 'C', color: '#7C3AED' },
       dsh: { letter: 'D', color: '#2F6FED' },
       axon: { letter: 'A', color: '#A16207' },
+      orca: { letter: 'O', color: '#155E75' },
+      alma: { letter: 'M', color: '#9D174D' },
     };
 
     /* ---------------------------------------------------------------- */
@@ -781,6 +783,16 @@ window.__ModuleLoader__.load({
     function creditUseOf(runtime) {
       const extra = runtime !== null && typeof runtime === 'object' && runtime.extra !== null && typeof runtime.extra === 'object' ? runtime.extra : null;
       return extra !== null && extra.creditUse !== null && typeof extra.creditUse === 'object' ? extra.creditUse : null;
+    }
+
+    /** Orca meters its providers in extra.usage; feature names stay verbatim. */
+    function usageOf(runtime) {
+      const extra = runtime !== null && typeof runtime === 'object' && runtime.extra !== null && typeof runtime.extra === 'object' ? runtime.extra : null;
+      const usage = extra !== null && Array.isArray(extra.usage) ? extra.usage : [];
+      return usage.filter((entry) => entry !== null && typeof entry === 'object'
+        && typeof entry.provider === 'string'
+        && typeof entry.feature === 'string'
+        && typeof entry.used === 'number');
     }
 
     function runtimeStatusKey(status) {
@@ -1112,6 +1124,9 @@ window.__ModuleLoader__.load({
         const creditWeek = formatCredits(creditUse.week);
         if (creditToday !== '') meta.push(t('credits.today', { n: creditToday }));
         if (creditWeek !== '') meta.push(t('credits.week', { n: creditWeek }));
+      }
+      for (const entry of usageOf(runtime).slice(0, 2)) {
+        meta.push(`${entry.provider} ${entry.feature} ${entry.used}`);
       }
 
       const dispatchable = runtime.id !== 'dsh' && runtime.id !== 'axon' && runtime.installed === true;
@@ -1654,8 +1669,11 @@ window.__ModuleLoader__.load({
       // a screen reader never has to infer it from the geometry.
       const creditUse = creditUseOf(runtime);
       const creditToday = creditUse !== null ? formatCredits(creditUse.today) : '';
+      const usage = usageOf(runtime);
+      const usageFirst = usage.length > 0 ? `${usage[0].feature} ${usage[0].used}` : '';
       const label = [runtime.name, t(`status.${status}`), `${sessions.length} ${t('stats.sessions')}`]
         .concat(creditToday !== '' ? [t('credits.today', { n: creditToday })] : [])
+        .concat(usageFirst !== '' ? [usageFirst] : [])
         .concat(approvals.length > 0 ? [`${approvals.length} ${t('stats.pending')}`] : [])
         .join(', ');
       return h('button', {
@@ -1671,6 +1689,9 @@ window.__ModuleLoader__.load({
         h('span', { className: 'ar-hexMeta', key: 'sessions' }, `${sessions.length} ${t('stats.sessions')}`),
         creditToday !== ''
           ? h('span', { className: 'ar-hexMeta', key: 'credits' }, t('credits.today', { n: creditToday }))
+          : null,
+        usageFirst !== ''
+          ? h('span', { className: 'ar-hexMeta', key: 'usage' }, usageFirst)
           : null,
         approvals.length > 0
           ? h('span', { className: 'ar-hexMeta ar-hexWarn', key: 'approvals' }, `${approvals.length} ${t('stats.pending')}`)
