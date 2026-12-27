@@ -1484,6 +1484,308 @@ async function collectAlma() {
   };
 }
 
+/* ------------------------ Orchestration ----------------------------- */
+
+const ORCH_FILE = 'agent-runtimes-orchestration.json';
+const ORCH_TASK_CAP = 60;
+const ORCH_PROMPT_MAX = 4000;
+// Chains hand each step's output to the next, so only channels that report a
+// result take part: the UI-scripting targets submit a task but never hear
+// back, and a silent step would stall the whole chain.
+const CHAIN_RUNTIMES = ['dsh', 'axon'];
+
+let orchSeq = 0;
+
+/** Monotonic id, unique enough for a single machine's task log. */
+function orchId(prefix) {
+  orchSeq += 1;
+  return `${prefix}${Date.now().toString(36)}${orchSeq.toString(36)}`;
+}
+
+function orchPath() {
+  return join(HOME, '.dsh', ORCH_FILE);
+}
+
+function readOrchestration() {
+  const parsed = readJsonFile(orchPath());
+  if (parsed === null || typeof parsed !== 'object') return { tasks: [], chains: [], automations: [] };
+  return {
+    tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+    chains: Array.isArray(parsed.chains) ? parsed.chains : [],
+    automations: Array.isArray(parsed.automations) ? parsed.automations : [],
+  };
+}
+
+function writeOrchestration(state) {
+  try {
+    mkdirSync(dirname(orchPath()), { recursive: true });
+    writeFileSync(orchPath(), JSON.stringify(state, null, 2));
+  } catch {
+    // An unwritable home only means the deck forgets tasks on restart.
+  }
+}
+
+/** Merge one task's fields by id so slow dispatches never clobber peers. */
+function updateTask(taskId, patch) {
+  const state = readOrchestration();
+  const task = state.tasks.find((row) => row.id === taskId);
+  if (task === undefined) return;
+  Object.assign(task, patch);
+  writeOrchestration(state);
+}
+
+/** {input} is the chain's original ask; {prev} is the last step's output. */
+function fillTemplate(template, vars) {
+  return String(template || '')
+    .replace(/\{input\}/g, () => vars.input)
+    .replace(/\{prev\}/g, () => vars.prev);
+}
+
+function normalizeChainRow(input) {
+  if (input === null || typeof input !== 'object') return null;
+  const steps = [];
+  const raw = Array.isArray(input.steps) ? input.steps.slice(0, 8) : [];
+  for (const step of raw) {
+    if (step === null || typeof step !== 'object') continue;
+    const runtimeId = typeof step.runtimeId === 'string' ? step.runtimeId : '';
+    const prompt = typeof step.prompt === 'string' ? step.prompt.trim() : '';
+    if (runtimeId === '' || prompt === '') continue;
+    steps.push({ runtimeId, prompt: prompt.slice(0, ORCH_PROMPT_MAX) });
+  }
+  if (steps.length === 0) return null;
+  return {
+    id: typeof input.id === 'string' && input.id !== '' ? input.id : orchId('ch'),
+    name: (typeof input.name === 'string' && input.name.trim() !== '' ? input.name.trim() : 'Chain').slice(0, 80),
+    steps,
+  };
+}
+
+function normalizeAutomationRow(input, existing) {
+  if (input === null || typeof input !== 'object') return null;
+  const minutes = Math.round(Number(input.intervalMinutes));
+  if (!Number.isFinite(minutes) || minutes < 1) return null;
+  const row = {
+    id: typeof input.id === 'string' && input.id !== '' ? input.id : orchId('a'),
+    name: (typeof input.name === 'string' && input.name.trim() !== '' ? input.name.trim() : 'Automation').slice(0, 80),
+    intervalMinutes: minutes,
+    enabled: input.enabled === true,
+    lastRunAt: existing !== undefined && typeof existing.lastRunAt === 'number' ? existing.lastRunAt : 0,
+  };
+  if (typeof input.chainId === 'string' && input.chainId !== '') {
+    row.chainId = input.chainId;
+    row.input = typeof input.input === 'string' ? input.input.slice(0, ORCH_PROMPT_MAX) : '';
+    return row;
+  }
+  const runtimeId = typeof input.runtimeId === 'string' ? input.runtimeId : '';
+  const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+  if (runtimeId === '' || prompt === '') return null;
+  row.runtimeId = runtimeId;
+  row.prompt = prompt.slice(0, ORCH_PROMPT_MAX);
+  return row;
+}
+
+/** Spawn a Harness session and hand it the prompt; the task stays `running`. */
+async function spawnDshSession(ctx, prompt) {
+  const controller = ctx.get('sessionController');
+  if (controller === undefined || typeof controller.create !== 'function' || typeof controller.prompt !== 'function') {
+    throw new Error('session-controller-unavailable');
+  }
+  const created = await controller.create({});
+  const sessionId = created !== null && typeof created === 'object' && typeof created.sessionId === 'string' ? created.sessionId : '';
+  if (sessionId === '') throw new Error('session-create-failed');
+  await controller.prompt({
+    requestId: orchId('r'),
+    sessionId,
+    mode: 'queue',
+    content: [{ type: 'text', text: prompt }],
+  });
+  return sessionId;
+}
+
+/**
+ * Run one task through its runtime's channel and return the status patch.
+ * Harness spawns a tracked session; Axon answers synchronously; the local
+ * agent apps are driven by UI scripting, which submits blind.
+ */
+async function dispatchTaskInto(ctx, task) {
+  if (task.runtimeId === 'dsh') {
+    const sessionId = await spawnDshSession(ctx, task.prompt);
+    return { status: 'running', sessionId, startedAt: Date.now() };
+  }
+  if (task.runtimeId === 'axon') {
+    const result = await axonInvoke(ctx, { task: task.prompt, mode: 'new' });
+    return {
+      status: 'done',
+      sessionId: result.sessionId,
+      result: String(result.reply || '').slice(0, 600),
+      finishedAt: Date.now(),
+    };
+  }
+  const target = EXTERNAL_APPROVAL_TARGETS[task.runtimeId];
+  if (target !== undefined) {
+    if (accessibilityAvailable !== true) throw new Error('accessibility-denied');
+    await execFileAsync('/usr/bin/osascript', ['-e', buildDispatchScript(target, task.prompt)], { timeout: 30000 });
+    return { status: 'sent', finishedAt: Date.now() };
+  }
+  throw new Error('unsupported-runtime');
+}
+
+async function startTask(ctx, runtimeId, prompt, origin, meta = {}) {
+  const state = readOrchestration();
+  const task = {
+    id: orchId('t'),
+    seq: Date.now(),
+    runtimeId,
+    prompt: String(prompt).slice(0, ORCH_PROMPT_MAX),
+    origin,
+    chainRunId: typeof meta.chainRunId === 'string' ? meta.chainRunId : '',
+    chainId: typeof meta.chainId === 'string' ? meta.chainId : '',
+    stepIndex: typeof meta.stepIndex === 'number' ? meta.stepIndex : -1,
+    input: typeof meta.input === 'string' ? meta.input.slice(0, ORCH_PROMPT_MAX) : '',
+    status: 'pending',
+    sessionId: '',
+    result: '',
+    error: '',
+    createdAt: Date.now(),
+    startedAt: 0,
+    finishedAt: 0,
+  };
+  state.tasks.unshift(task);
+  state.tasks = state.tasks.slice(0, ORCH_TASK_CAP);
+  writeOrchestration(state);
+  void executeTask(ctx, task.id);
+  return task;
+}
+
+async function executeTask(ctx, taskId) {
+  const state = readOrchestration();
+  const task = state.tasks.find((row) => row.id === taskId);
+  if (task === undefined) return;
+  updateTask(taskId, { status: 'running', startedAt: Date.now() });
+  try {
+    const patch = await dispatchTaskInto(ctx, task);
+    updateTask(taskId, patch);
+  } catch (error) {
+    updateTask(taskId, {
+      status: 'failed',
+      error: error && error.message ? error.message : String(error),
+      finishedAt: Date.now(),
+    });
+  }
+}
+
+function runChain(ctx, chainId, input) {
+  const state = readOrchestration();
+  const chain = state.chains.find((row) => row.id === chainId);
+  if (chain === undefined) return { ok: false, error: 'unknown-chain' };
+  if (!Array.isArray(chain.steps) || chain.steps.length === 0) return { ok: false, error: 'empty-chain' };
+  for (const step of chain.steps) {
+    if (CHAIN_RUNTIMES.indexOf(step.runtimeId) === -1) return { ok: false, error: 'chain-step-unsupported' };
+  }
+  const chainRunId = orchId('c');
+  const first = chain.steps[0];
+  void startTask(ctx, first.runtimeId, fillTemplate(first.prompt, { input, prev: input }), 'chain', {
+    chainRunId,
+    chainId: chain.id,
+    stepIndex: 0,
+    input,
+  });
+  return { ok: true, chainRunId };
+}
+
+/**
+ * One poll pass over the deck: after a step finishes, its chain's next step
+ * goes out with the finished step's result as {prev}.
+ */
+function advanceChains(ctx) {
+  const state = readOrchestration();
+  if (state.tasks.length === 0) return;
+  const latest = new Map();
+  for (const task of state.tasks) {
+    if (task.origin !== 'chain' || task.chainRunId === '') continue;
+    const current = latest.get(task.chainRunId);
+    if (current === undefined || (task.seq || 0) > (current.seq || 0)) latest.set(task.chainRunId, task);
+  }
+  for (const task of latest.values()) {
+    if (task.status !== 'done') continue;
+    const chain = state.chains.find((row) => row.id === task.chainId);
+    if (chain === undefined) continue;
+    const next = chain.steps[task.stepIndex + 1];
+    if (next === undefined) continue;
+    void startTask(ctx, next.runtimeId, fillTemplate(next.prompt, {
+      input: typeof task.input === 'string' ? task.input : '',
+      prev: task.result,
+    }), 'chain', {
+      chainRunId: task.chainRunId,
+      chainId: chain.id,
+      stepIndex: task.stepIndex + 1,
+      input: typeof task.input === 'string' ? task.input : '',
+    });
+  }
+}
+
+/** A spawned Harness session settles once its turn closes after dispatch. */
+function settleDshTasks(ctx) {
+  const state = readOrchestration();
+  const pending = state.tasks.filter((task) => task.runtimeId === 'dsh'
+    && task.status === 'running'
+    && typeof task.sessionId === 'string'
+    && task.sessionId !== '');
+  if (pending.length === 0) return;
+  let sessions = [];
+  try {
+    sessions = ctx.sessions && typeof ctx.sessions.list === 'function' ? ctx.sessions.list() : [];
+  } catch {
+    return;
+  }
+  const byId = new Map(sessions.map((session) => [session.id, session]));
+  for (const task of pending) {
+    const session = byId.get(task.sessionId);
+    if (session === undefined) continue;
+    try {
+      const boundary = ctx.agents && typeof ctx.agents.turnBoundaryOf === 'function' ? ctx.agents.turnBoundaryOf(session) : null;
+      const openTurn = boundary !== null && boundary.openTurnStartSeq !== null && boundary.openTurnStartSeq !== undefined;
+      const openStep = boundary !== null && boundary.lastStepBoundary !== null
+        && boundary.lastStepBoundary !== undefined
+        && boundary.lastStepBoundary.kind === 'start';
+      if (openTurn || openStep) continue;
+    } catch {
+      continue;
+    }
+    let answered = false;
+    try {
+      const events = session.ownEvents();
+      answered = events.some((event) => (event.time || 0) >= task.startedAt);
+    } catch {
+      answered = false;
+    }
+    if (!answered) continue;
+    updateTask(task.id, { status: 'done', finishedAt: Date.now() });
+  }
+}
+
+/** Interval-scheduled dispatches, checked on every snapshot poll. */
+function runDueAutomations(ctx) {
+  const state = readOrchestration();
+  const now = Date.now();
+  const fires = [];
+  for (const automation of state.automations) {
+    if (automation.enabled !== true) continue;
+    const minutes = Number(automation.intervalMinutes);
+    if (!Number.isFinite(minutes) || minutes < 1) continue;
+    if (now - (automation.lastRunAt || 0) < minutes * 60000) continue;
+    automation.lastRunAt = now;
+    // Dispatching re-reads and rewrites the store, so the schedule lands
+    // first; otherwise this stale copy would erase the task it just created.
+    fires.push(typeof automation.chainId === 'string' && automation.chainId !== ''
+      ? () => runChain(ctx, automation.chainId, typeof automation.input === 'string' ? automation.input : '')
+      : () => { void startTask(ctx, automation.runtimeId, automation.prompt, 'automation', {}); });
+  }
+  if (fires.length === 0) return;
+  writeOrchestration(state);
+  for (const fire of fires) fire();
+}
+
 const COLLECTORS = [
   { id: 'workbuddy', name: 'WorkBuddy', app: '/Applications/WorkBuddy.app', collect: () => collectWorkBuddy() },
   { id: 'codebuddy', name: 'CodeBuddy CN', app: '/Applications/CodeBuddy CN.app', collect: () => collectCodeBuddy() },
@@ -2162,6 +2464,16 @@ export function apply(ctx) {
         if (activity.length > MAX_ACTIVITY) activity.splice(MAX_ACTIVITY);
       }
       next.activity = activity.slice();
+      // The deck advances on the same cadence the board polls: due
+      // automations fire, spawned Harness sessions settle, finished chain
+      // steps hand their output to the next one.
+      runDueAutomations(ctx);
+      settleDshTasks(ctx);
+      advanceChains(ctx);
+      const orch = readOrchestration();
+      next.tasks = orch.tasks.slice(0, 20);
+      next.chains = orch.chains;
+      next.automations = orch.automations;
       snapshot = next;
       arm(pollIntervalFor(next));
     } finally {
@@ -2371,6 +2683,104 @@ export function apply(ctx) {
                 reply(200, { ok: false, error: error && error.message ? error.message : String(error) });
               }
             })();
+            return;
+          }
+          if (action === 'dispatch') {
+            void (async () => {
+              try {
+                const runtimeId = typeof parsed.runtimeId === 'string' ? parsed.runtimeId : '';
+                const prompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
+                if (runtimeId === '' || prompt === '') {
+                  reply(200, { ok: false, error: 'missing-fields' });
+                  return;
+                }
+                const task = await startTask(ctx, runtimeId, prompt, 'manual', {});
+                reply(200, { ok: true, taskId: task.id });
+              } catch (error) {
+                reply(200, { ok: false, error: error && error.message ? error.message : String(error) });
+              }
+            })();
+            return;
+          }
+          if (action === 'runChain') {
+            const chainId = typeof parsed.chainId === 'string' ? parsed.chainId : '';
+            const input = typeof parsed.input === 'string' ? parsed.input : '';
+            if (chainId === '') {
+              reply(200, { ok: false, error: 'unknown-chain' });
+              return;
+            }
+            const result = runChain(ctx, chainId, input);
+            if (result.ok === true) {
+              void refresh();
+            }
+            reply(200, result);
+            return;
+          }
+          if (action === 'chain.save') {
+            const chain = normalizeChainRow(parsed.chain);
+            if (chain === null) {
+              reply(200, { ok: false, error: 'invalid-chain' });
+              return;
+            }
+            const state = readOrchestration();
+            const at = state.chains.findIndex((row) => row.id === chain.id);
+            if (at >= 0) state.chains[at] = chain;
+            else state.chains.push(chain);
+            writeOrchestration(state);
+            reply(200, { ok: true, chain });
+            return;
+          }
+          if (action === 'chain.delete') {
+            const chainId = typeof parsed.chainId === 'string' ? parsed.chainId : '';
+            const state = readOrchestration();
+            const chains = state.chains.filter((row) => row.id !== chainId);
+            if (chains.length === state.chains.length) {
+              reply(200, { ok: false, error: 'unknown-chain' });
+              return;
+            }
+            state.chains = chains;
+            // Automations pointing at the deleted chain would fire into the
+            // void on every tick, so they go with it.
+            state.automations = state.automations.filter((row) => row.chainId !== chainId);
+            writeOrchestration(state);
+            reply(200, { ok: true });
+            return;
+          }
+          if (action === 'automation.save') {
+            const automation = normalizeAutomationRow(parsed.automation,
+              parsed.automation !== null && typeof parsed.automation === 'object' && typeof parsed.automation.id === 'string'
+                ? readOrchestration().automations.find((row) => row.id === parsed.automation.id)
+                : undefined);
+            if (automation === null) {
+              reply(200, { ok: false, error: 'invalid-automation' });
+              return;
+            }
+            const state = readOrchestration();
+            const at = state.automations.findIndex((row) => row.id === automation.id);
+            if (at >= 0) state.automations[at] = automation;
+            else state.automations.push(automation);
+            writeOrchestration(state);
+            reply(200, { ok: true, automation });
+            return;
+          }
+          if (action === 'automation.delete') {
+            const automationId = typeof parsed.automationId === 'string' ? parsed.automationId : '';
+            const state = readOrchestration();
+            const automations = state.automations.filter((row) => row.id !== automationId);
+            if (automations.length === state.automations.length) {
+              reply(200, { ok: false, error: 'unknown-automation' });
+              return;
+            }
+            state.automations = automations;
+            writeOrchestration(state);
+            reply(200, { ok: true });
+            return;
+          }
+          if (action === 'task.clear') {
+            const state = readOrchestration();
+            state.tasks = state.tasks.filter((row) => row.status === 'running' || row.status === 'pending');
+            writeOrchestration(state);
+            reply(200, { ok: true });
             return;
           }
           if (action === 'inspectUi') {

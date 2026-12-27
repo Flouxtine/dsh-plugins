@@ -20,6 +20,9 @@ window.__ModuleLoader__.load({
     const REMINDER_MS = 14000;
     const NOTIFY_KEY = 'dsh.local.agent-runtimes.notify';
     const HIVE_KEY = 'dsh.local.agent-runtimes.hive';
+    // Four faces share one key now; older builds only knew the comb/list
+    // pair, so their HIVE_KEY choice seeds the default.
+    const VIEW_KEY = 'dsh.local.agent-runtimes.view';
     const CLOCK_MS = 15000;
 
     /** Bound once in apply(); components read it on every render. */
@@ -35,6 +38,9 @@ window.__ModuleLoader__.load({
         'header.intercept': 'Console approvals',
         'header.interceptOn': 'Console approvals on',
         'header.hive': 'Honeycomb view',
+        'header.list': 'Card list view',
+        'header.deck': 'Task deck',
+        'header.usage': 'Usage',
         'header.offline': 'offline',
         'header.runtimes': '{count} runtimes',
         'header.pending': '{count} pending',
@@ -43,6 +49,57 @@ window.__ModuleLoader__.load({
         'stats.sessions': 'Sessions',
         'credits.today': 'Today {n}',
         'credits.week': '7-day {n}',
+        'credits.total': 'All-time {n}',
+        'deck.title': 'Dispatch a task',
+        'deck.hint': 'Harness and Axon report back when the task lands; the local agent apps are driven by UI scripting and submit blind.',
+        'deck.runtime': 'Runtime',
+        'deck.prompt': 'Task prompt',
+        'deck.send': 'Dispatch',
+        'deck.sending': 'Dispatching…',
+        'deck.sent': 'Task dispatched.',
+        'deck.sendFailed': 'Dispatch failed: {error}',
+        'deck.fireNote': 'Submits through UI scripting; no completion feedback.',
+        'deck.tasks': 'Task runs',
+        'deck.tasksEmpty': 'No task runs yet.',
+        'deck.clear': 'Clear finished',
+        'deck.chains': 'Chains',
+        'deck.chainsEmpty': 'No chains yet. A chain hands each step\u2019s answer to the next as {prev}.',
+        'deck.newChain': 'New chain',
+        'deck.chainName': 'Chain name',
+        'deck.stepRuntime': 'Runtime',
+        'deck.stepPrompt': 'Prompt ({input} = the chain\u2019s ask, {prev} = last step\u2019s answer)',
+        'deck.addStep': 'Add step',
+        'deck.runChain': 'Run chain',
+        'deck.chainInput': 'Input for the chain',
+        'deck.save': 'Save',
+        'deck.cancel': 'Cancel',
+        'deck.edit': 'Edit',
+        'deck.delete': 'Delete',
+        'deck.saved': 'Saved.',
+        'deck.deleted': 'Deleted.',
+        'deck.runFailed': 'Could not run: {error}',
+        'deck.automations': 'Automations',
+        'deck.autosEmpty': 'No automations yet. An automation re-dispatches a task or a chain on a fixed interval.',
+        'deck.newAutomation': 'New automation',
+        'deck.autoName': 'Name',
+        'deck.autoInterval': 'Interval (minutes)',
+        'deck.autoTarget': 'Target',
+        'deck.autoMode.task': 'Single task',
+        'deck.autoMode.chain': 'Chain',
+        'deck.autoInput': 'Input for the chain',
+        'deck.autoEnabled': 'Enabled',
+        'deck.autoDisabled': 'Paused',
+        'deck.autoRan': 'Last run {when}',
+        'deck.openSession': 'Open session',
+        'task.pending': 'Queued',
+        'task.running': 'Running',
+        'task.done': 'Done',
+        'task.failed': 'Failed',
+        'task.sent': 'Sent',
+        'task.step': 'step {n}/{total}',
+        'usage.title': 'Local usage',
+        'usage.hint': 'What each runtime meters on this machine.',
+        'usage.none': 'No local usage data.',
         'approval.title': 'Needs your approval',
         'hive.hint': 'Pick a cell to open that runtime\u2019s card.',
         'activity.title': 'Recent activity',
@@ -181,6 +238,9 @@ window.__ModuleLoader__.load({
         'header.intercept': '控制台审批',
         'header.interceptOn': '控制台审批已开启',
         'header.hive': '蜂巢视图',
+        'header.list': '列表视图',
+        'header.deck': '任务台',
+        'header.usage': '用量',
         'header.offline': '离线',
         'header.runtimes': '{count} 个运行时',
         'header.pending': '{count} 项待处理',
@@ -189,6 +249,57 @@ window.__ModuleLoader__.load({
         'stats.sessions': '会话',
         'credits.today': '今日 {n}',
         'credits.week': '7日 {n}',
+        'credits.total': '累计 {n}',
+        'deck.title': '派发任务',
+        'deck.hint': 'Harness 和 Axon 会回报结果；本地 agent 应用走界面脚本提交，无完成反馈。',
+        'deck.runtime': '运行时',
+        'deck.prompt': '任务内容',
+        'deck.send': '派发',
+        'deck.sending': '派发中…',
+        'deck.sent': '任务已派发。',
+        'deck.sendFailed': '派发失败：{error}',
+        'deck.fireNote': '通过界面脚本提交，无完成反馈。',
+        'deck.tasks': '任务记录',
+        'deck.tasksEmpty': '还没有任务记录。',
+        'deck.clear': '清除已结束',
+        'deck.chains': '接力链',
+        'deck.chainsEmpty': '还没有接力链。链会把上一步的回答作为 {prev} 传给下一步。',
+        'deck.newChain': '新建链',
+        'deck.chainName': '链名称',
+        'deck.stepRuntime': '运行时',
+        'deck.stepPrompt': '提示词（{input} = 链的输入，{prev} = 上一步回答）',
+        'deck.addStep': '添加步骤',
+        'deck.runChain': '运行链',
+        'deck.chainInput': '链输入',
+        'deck.save': '保存',
+        'deck.cancel': '取消',
+        'deck.edit': '编辑',
+        'deck.delete': '删除',
+        'deck.saved': '已保存。',
+        'deck.deleted': '已删除。',
+        'deck.runFailed': '无法运行：{error}',
+        'deck.automations': '定时自动化',
+        'deck.autosEmpty': '还没有自动化。自动化按固定间隔重新派发一个任务或一条链。',
+        'deck.newAutomation': '新建自动化',
+        'deck.autoName': '名称',
+        'deck.autoInterval': '间隔（分钟）',
+        'deck.autoTarget': '目标',
+        'deck.autoMode.task': '单任务',
+        'deck.autoMode.chain': '接力链',
+        'deck.autoInput': '链输入',
+        'deck.autoEnabled': '已启用',
+        'deck.autoDisabled': '已暂停',
+        'deck.autoRan': '上次运行 {when}',
+        'deck.openSession': '打开会话',
+        'task.pending': '排队中',
+        'task.running': '运行中',
+        'task.done': '已完成',
+        'task.failed': '失败',
+        'task.sent': '已提交',
+        'task.step': '步骤 {n}/{total}',
+        'usage.title': '本地用量',
+        'usage.hint': '各运行时在本机记录的用量。',
+        'usage.none': '暂无本地用量数据。',
         'approval.title': '需要你审批',
         'hive.hint': '点击蜂巢格展开对应运行时的卡片。',
         'activity.title': '最近动态',
@@ -491,6 +602,26 @@ window.__ModuleLoader__.load({
 .ar-toastClose { margin-left: auto; }
 .ar-btn { appearance: none; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
 .ar-btn--primary { background: var(--dsw-alias-brand-primary); border-color: transparent; color: #fff; }
+.ar-deck { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ar-deckSection { display: flex; flex-direction: column; gap: 10px; }
+.ar-deckComposer { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 10px; padding: 12px; }
+.ar-deckBar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ar-taskList { display: flex; flex-direction: column; gap: 8px; }
+.ar-taskRow { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 10px 12px; min-width: 0; }
+.ar-taskMain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ar-taskHead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ar-taskStatus { font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
+.ar-taskStatus--done { color: #16a34a; border-color: rgba(22, 163, 74, 0.35); }
+.ar-taskStatus--running { color: #d97706; border-color: rgba(217, 119, 6, 0.35); }
+.ar-taskStatus--failed { color: #dc2626; border-color: rgba(220, 38, 38, 0.35); }
+.ar-taskStatus--sent { color: #2563eb; border-color: rgba(37, 99, 235, 0.35); }
+.ar-taskChain { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.ar-taskTime { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-left: auto; }
+.ar-taskPrompt { font-size: 13px; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-taskResult { font-size: 12px; color: var(--dsw-alias-label-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ar-taskError { font-size: 12px; color: #dc2626; }
+.ar-usageRow { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 10px 12px; }
+.ar-usageFigures { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 `;
 
     const RUNTIME_BADGES = {
@@ -551,6 +682,30 @@ window.__ModuleLoader__.load({
         intercept: snapshot.intercept,
         accessibility: snapshot.accessibility,
         activity: Array.isArray(snapshot.activity) ? snapshot.activity : [],
+        tasks: (Array.isArray(snapshot.tasks) ? snapshot.tasks : []).map((task) => ({
+          id: task.id,
+          runtimeId: task.runtimeId,
+          origin: task.origin,
+          chainId: task.chainId,
+          stepIndex: task.stepIndex,
+          status: task.status,
+          sessionId: task.sessionId,
+          result: task.result,
+          error: task.error,
+          at: bucket(task.createdAt),
+        })),
+        chains: Array.isArray(snapshot.chains) ? snapshot.chains : [],
+        automations: (Array.isArray(snapshot.automations) ? snapshot.automations : []).map((automation) => ({
+          id: automation.id,
+          name: automation.name,
+          intervalMinutes: automation.intervalMinutes,
+          enabled: automation.enabled,
+          chainId: automation.chainId,
+          runtimeId: automation.runtimeId,
+          prompt: automation.prompt,
+          input: automation.input,
+          at: bucket(automation.lastRunAt),
+        })),
       });
     }
 
@@ -1717,21 +1872,406 @@ window.__ModuleLoader__.load({
           })))));
     }
 
+    /* The composer may target any dispatch channel the host implements; the
+     * blind trio goes through UI scripting and never reports back. */
+    const DECK_TARGETS = ['dsh', 'axon', 'workbuddy', 'codebuddy', 'cursor'];
+    const DECK_BLIND = ['workbuddy', 'codebuddy', 'cursor'];
+    const CHAIN_TARGETS = ['dsh', 'axon'];
+
+    /** The stored face, seeded from the pre-deck comb/list pair. */
+    function readView() {
+      try {
+        const stored = localStorage.getItem(VIEW_KEY);
+        if (stored === 'hive' || stored === 'list' || stored === 'deck' || stored === 'usage') return stored;
+        return localStorage.getItem(HIVE_KEY) === '0' ? 'list' : 'hive';
+      } catch {
+        return 'hive';
+      }
+    }
+
+    function TaskDeck(props) {
+      const { runtimes, tasks, chains, automations, now, onOpen, store } = props;
+      const [runtimeId, setRuntimeId] = useState('dsh');
+      const [prompt, setPrompt] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [chainInput, setChainInput] = useState('');
+      const [chainDraft, setChainDraft] = useState(null);
+      const [autoDraft, setAutoDraft] = useState(null);
+
+      const nameOf = (id) => {
+        const runtime = runtimes.find((row) => row.id === id);
+        return runtime !== undefined ? runtime.name : id;
+      };
+      const targets = DECK_TARGETS.filter((id) => id === 'dsh'
+        || runtimes.some((row) => row.id === id && row.installed === true));
+
+      const dispatch = async () => {
+        const text = prompt.trim();
+        if (text === '' || busy) return;
+        setBusy(true);
+        const response = await store.sendAction('dispatch', runtimeId, '', { prompt: text });
+        setBusy(false);
+        if (response && response.ok === true) {
+          setPrompt('');
+          store.showMessage(t('deck.sent'));
+        } else {
+          store.showMessage(t('deck.sendFailed', { error: (response && response.error) || 'unknown' }));
+        }
+      };
+
+      const runChainNow = async (chain) => {
+        const response = await store.sendAction('runChain', '', '', { chainId: chain.id, input: chainInput });
+        if (response !== null && response.ok !== true) {
+          store.showMessage(t('deck.runFailed', { error: (response && response.error) || 'unknown' }));
+        }
+      };
+
+      const saveChain = async () => {
+        const response = await store.sendAction('chain.save', '', '', { chain: chainDraft });
+        if (response && response.ok === true) {
+          setChainDraft(null);
+          store.showMessage(t('deck.saved'));
+        } else {
+          store.showMessage(t('deck.sendFailed', { error: (response && response.error) || 'unknown' }));
+        }
+      };
+
+      const deleteChain = async (chain) => {
+        const response = await store.sendAction('chain.delete', '', '', { chainId: chain.id });
+        if (response && response.ok === true) store.showMessage(t('deck.deleted'));
+      };
+
+      const patchStep = (index, patch) => {
+        setChainDraft({ ...chainDraft, steps: chainDraft.steps.map((step, at) => (at === index ? { ...step, ...patch } : step)) });
+      };
+
+      const saveAutomation = async () => {
+        const draft = autoDraft;
+        const payload = draft.mode === 'chain'
+          ? { id: draft.id, name: draft.name, intervalMinutes: draft.intervalMinutes, enabled: draft.enabled, chainId: draft.chainId, input: draft.input }
+          : { id: draft.id, name: draft.name, intervalMinutes: draft.intervalMinutes, enabled: draft.enabled, runtimeId: draft.runtimeId, prompt: draft.prompt };
+        const response = await store.sendAction('automation.save', '', '', { automation: payload });
+        if (response && response.ok === true) {
+          setAutoDraft(null);
+          store.showMessage(t('deck.saved'));
+        } else {
+          store.showMessage(t('deck.sendFailed', { error: (response && response.error) || 'unknown' }));
+        }
+      };
+
+      const chainOf = (id) => chains.find((row) => row.id === id);
+
+      const chainEditor = chainDraft === null ? null : h('div', { className: 'ar-crForm', key: 'chainEditor' }, [
+        h('label', { className: 'ar-crField', key: 'name' }, [
+          h('span', { key: 's' }, t('deck.chainName')),
+          h('input', { value: chainDraft.name, onChange: (event) => setChainDraft({ ...chainDraft, name: event.target.value }), key: 'i' }),
+        ]),
+        ...chainDraft.steps.map((step, index) => h('div', { className: 'ar-crItem', key: `step${index}` }, [
+          h('div', { className: 'ar-deckBar', key: 'bar' }, [
+            h('select', {
+              value: step.runtimeId, key: 'sel', 'aria-label': t('deck.stepRuntime'),
+              onChange: (event) => patchStep(index, { runtimeId: event.target.value }),
+            }, CHAIN_TARGETS.map((id) => h('option', { value: id, key: id }, nameOf(id)))),
+            chainDraft.steps.length > 1
+              ? h('button', {
+                  type: 'button', className: 'ar-btn', key: 'rm', 'aria-label': t('deck.delete'),
+                  onClick: () => setChainDraft({ ...chainDraft, steps: chainDraft.steps.filter((_, at) => at !== index) }),
+                }, '−')
+              : null,
+          ]),
+          h('textarea', {
+            value: step.prompt, rows: 2, key: 'ta', placeholder: t('deck.stepPrompt'),
+            onChange: (event) => patchStep(index, { prompt: event.target.value }),
+          }),
+        ])),
+        h('div', { className: 'ar-crActions', key: 'actions' }, [
+          h('button', {
+            type: 'button', className: 'ar-btn', key: 'add',
+            onClick: () => setChainDraft({ ...chainDraft, steps: [...chainDraft.steps, { runtimeId: 'dsh', prompt: '' }] }),
+          }, t('deck.addStep')),
+          h('button', { type: 'button', className: 'ar-btn ar-btn--primary', onClick: () => { void saveChain(); }, key: 'save' }, t('deck.save')),
+          h('button', { type: 'button', className: 'ar-btn', onClick: () => setChainDraft(null), key: 'cancel' }, t('deck.cancel')),
+        ]),
+      ]);
+
+      const autoEditor = autoDraft === null ? null : h('div', { className: 'ar-crForm', key: 'autoEditor' }, [
+        h('label', { className: 'ar-crField', key: 'name' }, [
+          h('span', { key: 's' }, t('deck.autoName')),
+          h('input', { value: autoDraft.name, onChange: (event) => setAutoDraft({ ...autoDraft, name: event.target.value }), key: 'i' }),
+        ]),
+        h('label', { className: 'ar-crField', key: 'interval' }, [
+          h('span', { key: 's' }, t('deck.autoInterval')),
+          h('input', {
+            type: 'number', min: 1, value: autoDraft.intervalMinutes, key: 'i',
+            onChange: (event) => setAutoDraft({ ...autoDraft, intervalMinutes: Number(event.target.value) || 0 }),
+          }),
+        ]),
+        h('label', { className: 'ar-crField', key: 'mode' }, [
+          h('span', { key: 's' }, t('deck.autoTarget')),
+          h('select', {
+            value: autoDraft.mode, key: 'sel',
+            onChange: (event) => setAutoDraft({
+              ...autoDraft,
+              mode: event.target.value === 'chain' ? 'chain' : 'task',
+              runtimeId: event.target.value === 'chain' ? autoDraft.runtimeId : (targets.indexOf(autoDraft.runtimeId) === -1 ? 'dsh' : autoDraft.runtimeId),
+              chainId: event.target.value === 'chain' && autoDraft.chainId === '' && chains.length > 0 ? chains[0].id : autoDraft.chainId,
+            }),
+          }, [
+            h('option', { value: 'task', key: 'task' }, t('deck.autoMode.task')),
+            h('option', { value: 'chain', key: 'chain' }, t('deck.autoMode.chain')),
+          ]),
+        ]),
+        autoDraft.mode === 'chain'
+          ? [
+              h('label', { className: 'ar-crField', key: 'chain' }, [
+                h('span', { key: 's' }, t('deck.chains')),
+                h('select', {
+                  value: autoDraft.chainId, key: 'sel',
+                  onChange: (event) => setAutoDraft({ ...autoDraft, chainId: event.target.value }),
+                }, chains.map((chain) => h('option', { value: chain.id, key: chain.id }, chain.name))),
+              ]),
+              h('label', { className: 'ar-crField', key: 'input' }, [
+                h('span', { key: 's' }, t('deck.autoInput')),
+                h('textarea', {
+                  value: autoDraft.input, rows: 2, key: 'ta',
+                  onChange: (event) => setAutoDraft({ ...autoDraft, input: event.target.value }),
+                }),
+              ]),
+            ]
+          : [
+              h('label', { className: 'ar-crField', key: 'runtime' }, [
+                h('span', { key: 's' }, t('deck.runtime')),
+                h('select', {
+                  value: autoDraft.runtimeId, key: 'sel',
+                  onChange: (event) => setAutoDraft({ ...autoDraft, runtimeId: event.target.value }),
+                }, targets.map((id) => h('option', { value: id, key: id }, nameOf(id)))),
+              ]),
+              h('label', { className: 'ar-crField', key: 'prompt' }, [
+                h('span', { key: 's' }, t('deck.prompt')),
+                h('textarea', {
+                  value: autoDraft.prompt, rows: 2, key: 'ta',
+                  onChange: (event) => setAutoDraft({ ...autoDraft, prompt: event.target.value }),
+                }),
+              ]),
+            ],
+        h('div', { className: 'ar-crActions', key: 'actions' }, [
+          h('button', { type: 'button', className: 'ar-btn ar-btn--primary', onClick: () => { void saveAutomation(); }, key: 'save' }, t('deck.save')),
+          h('button', { type: 'button', className: 'ar-btn', onClick: () => setAutoDraft(null), key: 'cancel' }, t('deck.cancel')),
+        ]),
+      ]);
+
+      return h('div', { className: 'ar-deck' }, [
+        h('div', { className: 'ar-deckSection', key: 'composer' }, [
+          h('div', { className: 'ar-crTitle', key: 't' }, t('deck.title')),
+          h('div', { className: 'ar-crHint', key: 'h' }, t('deck.hint')),
+          h('div', { className: 'ar-deckComposer', key: 'form' }, [
+            h('label', { className: 'ar-crField', key: 'runtime' }, [
+              h('span', { key: 's' }, t('deck.runtime')),
+              h('select', {
+                value: runtimeId, key: 'sel',
+                onChange: (event) => setRuntimeId(event.target.value),
+              }, targets.map((id) => h('option', { value: id, key: id }, nameOf(id)))),
+            ]),
+            h('label', { className: 'ar-crField', key: 'prompt' }, [
+              h('span', { key: 's' }, t('deck.prompt')),
+              h('textarea', {
+                value: prompt, rows: 3, key: 'ta', placeholder: t('deck.prompt'),
+                onChange: (event) => setPrompt(event.target.value),
+              }),
+            ]),
+            h('div', { className: 'ar-crActions', key: 'actions' }, [
+              DECK_BLIND.indexOf(runtimeId) !== -1
+                ? h('span', { className: 'ar-crHint', key: 'ff' }, t('deck.fireNote'))
+                : null,
+              h('button', {
+                type: 'button', className: 'ar-btn ar-btn--primary', disabled: busy || prompt.trim() === '',
+                onClick: () => { void dispatch(); }, key: 'btn',
+              }, busy ? t('deck.sending') : t('deck.send')),
+            ]),
+          ]),
+        ]),
+        h('div', { className: 'ar-deckSection', key: 'tasks' }, [
+          h('div', { className: 'ar-deckBar', key: 'head' }, [
+            h('div', { className: 'ar-crTitle', key: 't' }, t('deck.tasks')),
+            tasks.length > 0
+              ? h('button', {
+                  type: 'button', className: 'ar-btn', key: 'clear',
+                  onClick: () => { void store.sendAction('task.clear', '', '', {}); },
+                }, t('deck.clear'))
+              : null,
+          ]),
+          tasks.length === 0
+            ? h('div', { className: 'ar-crEmpty', key: 'empty' }, t('deck.tasksEmpty'))
+            : h('div', { className: 'ar-taskList', key: 'list' }, tasks.map((task) => {
+                const chain = task.chainId !== '' ? chainOf(task.chainId) : undefined;
+                const stepTag = chain !== undefined && task.stepIndex >= 0
+                  ? h('span', { className: 'ar-taskChain', key: 'step' },
+                      `${chain.name} · ${t('task.step', { n: task.stepIndex + 1, total: chain.steps.length })}`)
+                  : null;
+                return h('div', { className: 'ar-taskRow', key: task.id }, [
+                  h(RuntimeBadge, { runtimeId: task.runtimeId, key: 'b' }),
+                  h('div', { className: 'ar-taskMain', key: 'main' }, [
+                    h('div', { className: 'ar-taskHead', key: 'head' }, [
+                      h('span', { className: `ar-taskStatus ar-taskStatus--${task.status}`, key: 'st' }, t(`task.${task.status}`)),
+                      stepTag,
+                      h('span', { className: 'ar-taskTime', key: 'time' }, formatRelative(task.createdAt, now)),
+                    ]),
+                    h('div', { className: 'ar-taskPrompt', key: 'p' }, shortTitle(task.prompt, '')),
+                    task.error !== '' && typeof task.error === 'string'
+                      ? h('div', { className: 'ar-taskError', key: 'e' }, task.error)
+                      : null,
+                    task.result !== '' && typeof task.result === 'string'
+                      ? h('div', { className: 'ar-taskResult', key: 'r' }, task.result)
+                      : null,
+                  ]),
+                  task.runtimeId === 'dsh' && typeof task.sessionId === 'string' && task.sessionId !== ''
+                    ? h('button', {
+                        type: 'button', className: 'ar-btn', key: 'open',
+                        onClick: () => { onOpen({ id: 'dsh', name: 'DeepSeek Harness' }, { sessionId: task.sessionId }); },
+                      }, t('deck.openSession'))
+                    : null,
+                ]);
+              })),
+        ]),
+        h('div', { className: 'ar-deckSection', key: 'chains' }, [
+          h('div', { className: 'ar-deckBar', key: 'head' }, [
+            h('div', { className: 'ar-crTitle', key: 't' }, t('deck.chains')),
+            h('button', {
+              type: 'button', className: 'ar-btn', key: 'new',
+              onClick: () => setChainDraft({ id: '', name: '', steps: [{ runtimeId: 'dsh', prompt: '' }] }),
+            }, t('deck.newChain')),
+          ]),
+          chains.length === 0 && chainDraft === null
+            ? h('div', { className: 'ar-crEmpty', key: 'empty' }, t('deck.chainsEmpty'))
+            : null,
+          chainEditor,
+          chains.length > 0
+            ? h('div', { className: 'ar-deckBar', key: 'inputBar' }, [
+                h('input', {
+                  className: 'ar-crInlineInput', value: chainInput, key: 'i', placeholder: t('deck.chainInput'),
+                  onChange: (event) => setChainInput(event.target.value),
+                }),
+              ])
+            : null,
+          h('div', { className: 'ar-crList', key: 'list' }, chains.map((chain) => h('div', { className: 'ar-crRow', key: chain.id }, [
+            h('div', { className: 'ar-crRowMain', key: 'main' }, [
+              h('div', { className: 'ar-crName', key: 'n' }, chain.name),
+              h('div', { className: 'ar-crMeta', key: 'm' },
+                chain.steps.map((step) => nameOf(step.runtimeId)).join(' → ')),
+            ]),
+            h('button', { type: 'button', className: 'ar-btn ar-btn--primary', key: 'run', onClick: () => { void runChainNow(chain); } }, t('deck.runChain')),
+            h('button', {
+              type: 'button', className: 'ar-btn', key: 'edit',
+              onClick: () => setChainDraft({ id: chain.id, name: chain.name, steps: chain.steps.map((step) => ({ ...step })) }),
+            }, t('deck.edit')),
+            h('button', { type: 'button', className: 'ar-btn', key: 'del', onClick: () => { void deleteChain(chain); } }, t('deck.delete')),
+          ]))),
+        ]),
+        h('div', { className: 'ar-deckSection', key: 'automations' }, [
+          h('div', { className: 'ar-deckBar', key: 'head' }, [
+            h('div', { className: 'ar-crTitle', key: 't' }, t('deck.automations')),
+            h('button', {
+              type: 'button', className: 'ar-btn', key: 'new',
+              onClick: () => setAutoDraft({
+                id: '', name: '', intervalMinutes: 60, mode: 'task', runtimeId: 'dsh', prompt: '', chainId: '', input: '', enabled: true,
+              }),
+            }, t('deck.newAutomation')),
+          ]),
+          automations.length === 0 && autoDraft === null
+            ? h('div', { className: 'ar-crEmpty', key: 'empty' }, t('deck.autosEmpty'))
+            : null,
+          autoEditor,
+          h('div', { className: 'ar-crList', key: 'list' }, automations.map((automation) => h('div', { className: 'ar-crRow', key: automation.id }, [
+            h('div', { className: 'ar-crRowMain', key: 'main' }, [
+              h('div', { className: 'ar-crName', key: 'n' }, automation.name),
+              h('div', { className: 'ar-crMeta', key: 'm' }, [
+                automation.chainId !== undefined && automation.chainId !== ''
+                  ? `${t('deck.autoMode.chain')} · ${(chainOf(automation.chainId) || { name: automation.chainId }).name}`
+                  : `${t('deck.autoMode.task')} · ${nameOf(automation.runtimeId)}`,
+                ` · ${t('deck.autoInterval')}: ${automation.intervalMinutes}`,
+                automation.lastRunAt > 0 ? ` · ${t('deck.autoRan', { when: formatRelative(automation.lastRunAt, now) })}` : '',
+              ].join('')),
+            ]),
+            h('button', {
+              type: 'button', className: `ar-btn${automation.enabled === true ? ' ar-btn--primary' : ''}`, key: 'toggle',
+              onClick: () => { void store.sendAction('automation.save', '', '', { automation: { ...automation, enabled: automation.enabled !== true } }); },
+            }, automation.enabled === true ? t('deck.autoEnabled') : t('deck.autoDisabled')),
+            h('button', {
+              type: 'button', className: 'ar-btn', key: 'edit',
+              onClick: () => setAutoDraft({
+                id: automation.id,
+                name: automation.name,
+                intervalMinutes: automation.intervalMinutes,
+                mode: automation.chainId !== undefined && automation.chainId !== '' ? 'chain' : 'task',
+                runtimeId: automation.runtimeId || 'dsh',
+                prompt: automation.prompt || '',
+                chainId: automation.chainId || '',
+                input: automation.input || '',
+                enabled: automation.enabled === true,
+              }),
+            }, t('deck.edit')),
+            h('button', {
+              type: 'button', className: 'ar-btn', key: 'del',
+              onClick: () => { void store.sendAction('automation.delete', '', '', { automationId: automation.id }); },
+            }, t('deck.delete')),
+          ]))),
+        ]),
+      ]);
+    }
+
+    function UsageBoard({ runtimes }) {
+      const rows = runtimes.filter((runtime) => runtime.installed === true);
+      const fmt = (value) => formatCredits(value) || '0';
+      const figuresOf = (runtime) => {
+        const credits = creditUseOf(runtime);
+        const usage = usageOf(runtime);
+        const figures = [];
+        if (credits !== null) {
+          figures.push(t('credits.today', { n: fmt(credits.today) }));
+          figures.push(t('credits.week', { n: fmt(credits.week) }));
+          figures.push(t('credits.total', { n: fmt(credits.total) }));
+        }
+        for (const entry of usage) figures.push(`${entry.provider} · ${entry.feature}: ${formatTokens(entry.used)}`);
+        return figures;
+      };
+      return h('div', { className: 'ar-deck' }, [
+        h('div', { key: 'head' }, [
+          h('div', { className: 'ar-crTitle', key: 't' }, t('usage.title')),
+          h('div', { className: 'ar-crHint', key: 'h' }, t('usage.hint')),
+        ]),
+        ...rows.map((runtime) => {
+          const figures = figuresOf(runtime);
+          return h('div', { className: 'ar-usageRow', key: runtime.id }, [
+            h(RuntimeBadge, { runtimeId: runtime.id, key: 'b' }),
+            h('div', { className: 'ar-usageFigures', key: 'main' }, [
+              h('div', { className: 'ar-crName', key: 'n' }, runtime.name),
+              figures.length > 0
+                ? h('div', { className: 'ar-crMeta', key: 'f' }, figures.join(' · '))
+                : h('div', { className: 'ar-crMeta', key: 'f' }, t('usage.none')),
+            ]),
+          ]);
+        }),
+      ]);
+    }
+
     function ConsolePanel(props) {
       const { ctx, useSessions } = props;
       const storeState = useStore();
       const now = useNow(CLOCK_MS);
       const [expanded, setExpanded] = useState({});
-      const [hive, setHive] = useState(() => {
-        // The honeycomb is the panel's default face; the key only remembers
-        // an explicit switch back to the card list.
-        try { return localStorage.getItem(HIVE_KEY) !== '0'; } catch { return true; }
-      });
+      // The honeycomb stays the default face; the task deck and usage board
+      // joined the same switch, and the stored choice survives reloads.
+      const [view, setView] = useState(readView);
       const [hexPick, setHexPick] = useState(null);
-      const toggleHive = () => setHive((on) => {
-        try { localStorage.setItem(HIVE_KEY, on ? '0' : '1'); } catch { /* ignore */ }
-        return !on;
-      });
+      const writeView = (next) => {
+        setView(next);
+        try {
+          localStorage.setItem(VIEW_KEY, next);
+          // Older builds persisted only the comb/list pair; keep that key
+          // honest so a downgrade restores the closest face.
+          if (next === 'hive' || next === 'list') localStorage.setItem(HIVE_KEY, next === 'hive' ? '1' : '0');
+        } catch { /* private-mode storage can still throw */ }
+      };
       // The slot's session hook carries the titles; `ctx.sessions.list` on the
       // Client has no snapshot reader.
       const sessionState = (useSessions || noopUseSessions)((state) => state);
@@ -1836,15 +2376,16 @@ window.__ModuleLoader__.load({
               `${t('header.runtimes', { count: installed.length })} · ${t('header.pending', { count: approvals.length })}${snapshotAge > POLL_MS * 4 ? ` · ${t('header.offline')}` : ''}`),
           ]),
           h('div', { className: 'ar-headerActions', key: 'actions' }, [
-            h('button', {
-              type: 'button',
-              className: `ar-iconBtn${hive ? ' ar-iconBtn--on' : ''}`,
-              key: 'hive',
-              title: t('header.hive'),
-              'aria-label': t('header.hive'),
-              'aria-pressed': hive === true,
-              onClick: () => { setHexPick(null); toggleHive(); },
-            }, hive ? '⬢' : '⬡'),
+            ...[['hive', '⬢', 'header.hive'], ['list', '☰', 'header.list'], ['deck', '⚡', 'header.deck'], ['usage', '◔', 'header.usage']]
+              .map(([id, glyph, labelKey]) => h('button', {
+                type: 'button',
+                className: `ar-iconBtn${view === id ? ' ar-iconBtn--on' : ''}`,
+                key: id,
+                title: t(labelKey),
+                'aria-label': t(labelKey),
+                'aria-pressed': view === id,
+                onClick: () => { setHexPick(null); writeView(id); },
+              }, glyph)),
             h('button', {
               type: 'button',
               className: `ar-iconBtn${storeState.snapshot.intercept === true ? ' ar-iconBtn--on' : ''}`,
@@ -1900,7 +2441,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'ar-emptyTitle', key: 'title' }, t('empty.title')),
               h('div', { key: 'body' }, t('empty.body')),
             ])
-            : (hive
+            : (view === 'hive'
               ? h('div', { className: 'ar-hiveWrap', key: 'hiveWrap' }, [
                 h(Hive, {
                   key: 'hive', runtimes: [...ordered, ...absent], selectedId: hexPick,
@@ -1919,26 +2460,39 @@ window.__ModuleLoader__.load({
                       onInterrupt: (target, session) => { void interrupt(target, session); },
                     })),
               ])
-              : h('div', { className: 'ar-grid', key: 'grid' }, [
-                ...ordered.map((runtime) => (runtime.id === 'axon'
-                  ? h(AxonCard, { key: runtime.id, runtime, now })
-                  : h(RuntimeCard, {
-                    key: runtime.id, runtime, now,
-                    expanded: expanded[runtime.id] === true,
-                    sessionTitle: titleOf,
-                    onToggle: toggle,
-                    onOpen: (target, session) => { void open(target, session); },
-                    onInterrupt: (target, session) => { void interrupt(target, session); },
-                  }))),
-                ...absent.map((runtime) => h(RuntimeCard, {
-                  key: runtime.id, runtime, now,
-                  expanded: false,
-                  sessionTitle: titleOf,
-                  onToggle: () => {},
-                  onOpen: () => {},
-                  onInterrupt: () => {},
-                })),
-              ])),
+              : view === 'deck'
+                ? h(TaskDeck, {
+                  key: 'deck',
+                  runtimes,
+                  tasks: Array.isArray(storeState.snapshot.tasks) ? storeState.snapshot.tasks : [],
+                  chains: Array.isArray(storeState.snapshot.chains) ? storeState.snapshot.chains : [],
+                  automations: Array.isArray(storeState.snapshot.automations) ? storeState.snapshot.automations : [],
+                  now,
+                  onOpen: (target, session) => { void open(target, session); },
+                  store: storeState,
+                })
+                : view === 'usage'
+                  ? h(UsageBoard, { key: 'usage', runtimes })
+                  : h('div', { className: 'ar-grid', key: 'grid' }, [
+                    ...ordered.map((runtime) => (runtime.id === 'axon'
+                      ? h(AxonCard, { key: runtime.id, runtime, now })
+                      : h(RuntimeCard, {
+                        key: runtime.id, runtime, now,
+                        expanded: expanded[runtime.id] === true,
+                        sessionTitle: titleOf,
+                        onToggle: toggle,
+                        onOpen: (target, session) => { void open(target, session); },
+                        onInterrupt: (target, session) => { void interrupt(target, session); },
+                      }))),
+                    ...absent.map((runtime) => h(RuntimeCard, {
+                      key: runtime.id, runtime, now,
+                      expanded: false,
+                      sessionTitle: titleOf,
+                      onToggle: () => {},
+                      onOpen: () => {},
+                      onInterrupt: () => {},
+                    })),
+                  ])),
           h(ActivityFeed, {
             key: 'activity',
             events: Array.isArray(storeState.snapshot.activity) ? storeState.snapshot.activity : [],
