@@ -66,6 +66,8 @@ window.__ModuleLoader__.load({
         'deck.tasksEmpty': 'No finished tasks yet.',
         'deck.result': 'Result',
         'deck.unknownError': 'Unknown error',
+        'deck.chainRunStatus': '{name} · {done}/{total} steps (interrupted)',
+        'deck.chainRunDone': '{name} · {done}/{total} steps',
         'deck.clear': 'Clear finished',
         'deck.chains': 'Chains',
         'deck.chainsEmpty': 'No chains yet. A chain hands each step\u2019s answer to the next as {prev}.',
@@ -74,6 +76,9 @@ window.__ModuleLoader__.load({
         'deck.stepRuntime': 'Runtime',
         'deck.stepPrompt': 'Prompt ({input} = the chain\u2019s ask, {prev} = last step\u2019s answer)',
         'deck.removeStep': 'Remove step {n}',
+        'deck.moveStepUp': 'Move step {n} up',
+        'deck.moveStepDown': 'Move step {n} down',
+        'deck.duplicateStep': 'Duplicate step {n}',
         'deck.addStep': 'Add step',
         'deck.runChain': 'Run chain',
         'deck.chainInput': 'Input for the chain',
@@ -287,6 +292,8 @@ window.__ModuleLoader__.load({
         'deck.tasksEmpty': '没有已结束的任务。',
         'deck.result': '结果',
         'deck.unknownError': '未知错误',
+        'deck.chainRunStatus': '{name} · {done}/{total} 步（中断）',
+        'deck.chainRunDone': '{name} · {done}/{total} 步',
         'deck.clear': '清除已结束',
         'deck.chains': '接力链',
         'deck.chainsEmpty': '还没有接力链。链会把上一步的回答作为 {prev} 传给下一步。',
@@ -295,6 +302,9 @@ window.__ModuleLoader__.load({
         'deck.stepRuntime': '运行时',
         'deck.stepPrompt': '提示词（{input} = 链的输入，{prev} = 上一步回答）',
         'deck.removeStep': '移除步骤 {n}',
+        'deck.moveStepUp': '上移步骤 {n}',
+        'deck.moveStepDown': '下移步骤 {n}',
+        'deck.duplicateStep': '复制步骤 {n}',
         'deck.addStep': '添加步骤',
         'deck.runChain': '运行链',
         'deck.chainInput': '链输入',
@@ -670,6 +680,14 @@ window.__ModuleLoader__.load({
 .ar-taskTime { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-inline-start: auto; }
 .ar-taskPrompt { font-size: 13px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ar-taskProgress { display: block; width: 100%; height: 4px; accent-color: var(--dsw-alias-brand-primary); }
+.ar-chainProgress { display: flex; gap: 3px; margin-top: 6px; }
+.ar-chainStep { flex: 1; height: 4px; border-radius: 2px; background: var(--dsw-alias-border-l2); }
+.ar-chainStep--done { background: var(--dsw-alias-state-success-primary); }
+.ar-chainStep--current { background: var(--dsw-alias-brand-primary); }
+.ar-chainStep--stalled { background: var(--dsw-alias-state-warn-primary); }
+.ar-taskRow--stalled { border-color: var(--dsw-alias-state-warn-primary); box-shadow: 0 0 0 1px var(--dsw-alias-state-warn-primary); }
+.ar-chainRun { border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 6px 8px; margin-bottom: 8px; }
+.ar-chainRun .ar-taskList { margin-top: 4px; }
 .ar-taskDetails > summary { cursor: pointer; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 24px; overflow-wrap: anywhere; }
 .ar-taskDetails[open] .ar-taskPreview { display: none; }
 .ar-taskPreview { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--dsw-alias-label-secondary); line-height: 1.5; }
@@ -2037,6 +2055,9 @@ window.__ModuleLoader__.load({
     }
 
     function TaskRows({ tasks, now, chainOf, nameOf, onOpen, store }) {
+      // A chain step that has been running for over 10 minutes is likely
+      // wedged; highlight it so a stuck run stands out in the deck.
+      const STALL_MS = 10 * 60 * 1000;
       return h('ul', { className: 'ar-taskList', role: 'list' }, tasks.map((task) => {
         const chain = task.chainId ? chainOf(task.chainId) : undefined;
         const chainName = task.chainName || (chain && chain.name);
@@ -2046,7 +2067,21 @@ window.__ModuleLoader__.load({
           : chainName;
         const statusLabel = t(`task.${task.status}`);
         const name = nameOf(task.runtimeId);
-        return h('li', { className: 'ar-taskRow', key: task.id }, [
+        const stalled = task.status === 'running' && typeof task.startedAt === 'number' && now - task.startedAt > STALL_MS;
+        // A chain's active step renders a mini progress bar so the whole
+        // chain is visible at a glance; earlier steps stay done, the current
+        // one pulses, and a wedged step turns amber.
+        const chainProgress = chainName && stepCount > 0 && task.stepIndex >= 0
+          ? h('div', { className: 'ar-chainProgress', role: 'progressbar',
+              'aria-label': step, 'aria-valuenow': task.stepIndex + 1, 'aria-valuemin': 1, 'aria-valuemax': stepCount, key: 'chainProgress' },
+            Array.from({ length: stepCount }, (_, at) => {
+              const cls = at < task.stepIndex ? 'ar-chainStep ar-chainStep--done'
+                : at === task.stepIndex ? `ar-chainStep ar-chainStep--current${stalled ? ' ar-chainStep--stalled' : ''}`
+                  : 'ar-chainStep';
+              return h('span', { className: cls, key: at });
+            }))
+          : null;
+        return h('li', { className: `ar-taskRow${stalled ? ' ar-taskRow--stalled' : ''}`, key: task.id }, [
           h('span', { 'aria-hidden': true, key: 'badge' }, h(RuntimeBadge, { runtimeId: task.runtimeId })),
           h('div', { className: 'ar-taskMain', key: 'main' }, [
             h('div', { className: 'ar-taskHead', key: 'head' }, [
@@ -2056,7 +2091,9 @@ window.__ModuleLoader__.load({
               h('span', { className: 'ar-taskTime', key: 'time' }, formatRelative(task.createdAt, now)),
             ]),
             h('div', { className: 'ar-taskPrompt', key: 'prompt', title: task.prompt }, task.prompt),
-            task.status === 'running' ? h('progress', { className: 'ar-taskProgress', 'aria-label': `${name}: ${statusLabel}`, key: 'progress' }) : null,
+            chainProgress !== null
+              ? chainProgress
+              : (task.status === 'running' ? h('progress', { className: 'ar-taskProgress', 'aria-label': `${name}: ${statusLabel}`, key: 'progress' }) : null),
             taskCanDecide(task)
               ? h(TaskDecision, { task, name, store, key: `decision:${task.decisionNonce}` }) : null,
             typeof task.error === 'string' && task.error !== ''
@@ -2071,6 +2108,65 @@ window.__ModuleLoader__.load({
           ]),
         ]);
       }));
+    }
+
+    /** Finished tasks grouped by chain run; a multi-step chain run reads as
+     *  one group with a step summary, lone tasks stay individual rows. */
+    function ChainHistory({ tasks, now, chainOf, nameOf, onOpen, store }) {
+      const groups = [];
+      const singles = [];
+      for (const task of tasks) {
+        const runId = task.chainRunId;
+        if (runId && task.chainName) {
+          let group = groups.find((row) => row.runId === runId);
+          if (group === undefined) {
+            group = { runId, chainName: task.chainName, chainId: task.chainId, steps: [] };
+            groups.push(group);
+          }
+          group.steps.push(task);
+        } else {
+          singles.push(task);
+        }
+      }
+      return h('div', { key: 'wrap' }, [
+        ...groups.map((group) => {
+          const done = group.steps.filter((step) => step.status === 'done').length;
+          const failed = group.steps.find((step) => step.status === 'failed' || step.status === 'waiting');
+          const chain = group.chainId ? chainOf(group.chainId) : undefined;
+          const total = group.steps[0]?.stepCount || (chain && chain.steps.length) || group.steps.length;
+          const label = failed
+            ? t('deck.chainRunStatus', { name: group.chainName, done, total })
+            : t('deck.chainRunDone', { name: group.chainName, done, total });
+          return h('div', { className: 'ar-chainRun', key: group.runId }, [
+            h('div', { className: 'ar-deckBar', key: 'head' }, [
+              h('span', { className: 'ar-crName', key: 'n' }, label),
+              h('span', { className: 'ar-crMeta', key: 'm' }, failed ? t(`task.${failed.status}`) : t('task.done')),
+            ]),
+            h('ul', { className: 'ar-taskList', role: 'list', key: 'steps' },
+              group.steps.map((step) => h('li', { className: 'ar-taskRow', key: step.id }, [
+                h('span', { 'aria-hidden': true, key: 'badge' }, h(RuntimeBadge, { runtimeId: step.runtimeId })),
+                h('div', { className: 'ar-taskMain', key: 'main' }, [
+                  h('div', { className: 'ar-taskHead', key: 'head' }, [
+                    h('span', { className: 'ar-crName', key: 'runtime' }, nameOf(step.runtimeId)),
+                    h('span', { className: `ar-taskStatus ar-taskStatus--${step.status}`, key: 'status' }, t(`task.${step.status}`)),
+                    h('span', { className: 'ar-taskTime', key: 'time' }, formatRelative(step.createdAt, now)),
+                  ]),
+                  h('div', { className: 'ar-taskPrompt', key: 'prompt', title: step.prompt }, step.prompt),
+                  typeof step.error === 'string' && step.error !== ''
+                    ? h('div', { className: 'ar-taskError', key: 'error' }, step.error) : null,
+                  typeof step.result === 'string' && step.result !== ''
+                    ? h(TaskResult, { result: step.result, key: 'result' }) : null,
+                  step.runtimeId === 'dsh' && step.sessionId
+                    ? h('div', { className: 'ar-deckBar', key: 'actions' }, h('button', {
+                      type: 'button', className: 'ar-btn',
+                      onClick: () => onOpen({ id: 'dsh', name: nameOf(step.runtimeId) }, { sessionId: step.sessionId }),
+                    }, t('deck.openSession'))) : null,
+                ]),
+              ]))),
+          ]);
+        }),
+        h(TaskRows, { tasks: singles, now, chainOf, nameOf, onOpen, store, key: 'singles' }),
+      ]);
     }
 
     /** The stored face, seeded from the pre-deck comb/list pair. */
@@ -2177,6 +2273,31 @@ window.__ModuleLoader__.load({
                   onClick: () => setChainDraft({ ...chainDraft, steps: chainDraft.steps.filter((_, at) => at !== index) }),
                 }, '−')
               : null,
+            index > 0
+              ? h('button', {
+                  type: 'button', className: 'ar-btn', key: 'up', 'aria-label': t('deck.moveStepUp', { n: index + 1 }),
+                  onClick: () => setChainDraft({
+                    ...chainDraft,
+                    steps: [...chainDraft.steps.slice(0, index - 1), chainDraft.steps[index], chainDraft.steps[index - 1], ...chainDraft.steps.slice(index + 1)],
+                  }),
+                }, '↑')
+              : null,
+            index < chainDraft.steps.length - 1
+              ? h('button', {
+                  type: 'button', className: 'ar-btn', key: 'down', 'aria-label': t('deck.moveStepDown', { n: index + 1 }),
+                  onClick: () => setChainDraft({
+                    ...chainDraft,
+                    steps: [...chainDraft.steps.slice(0, index), chainDraft.steps[index + 1], chainDraft.steps[index], ...chainDraft.steps.slice(index + 2)],
+                  }),
+                }, '↓')
+              : null,
+            h('button', {
+              type: 'button', className: 'ar-btn', key: 'dup', 'aria-label': t('deck.duplicateStep', { n: index + 1 }),
+              onClick: () => setChainDraft({
+                ...chainDraft,
+                steps: [...chainDraft.steps.slice(0, index + 1), { ...chainDraft.steps[index] }, ...chainDraft.steps.slice(index + 1)],
+              }),
+            }, '⧉'),
           ]),
           h('textarea', {
             className: 'ar-stepPrompt', value: step.prompt, rows: 2, key: 'ta',
@@ -2302,7 +2423,7 @@ window.__ModuleLoader__.load({
         h(DeckFold, { title: t('deck.history'), count: finishedTasks.length, key: 'history' }, [
           finishedTasks.length === 0
             ? h('div', { className: 'ar-crEmpty', key: 'empty' }, t('deck.tasksEmpty'))
-            : h(TaskRows, { tasks: finishedTasks, now, chainOf, nameOf, onOpen, key: 'rows' }),
+            : h(ChainHistory, { tasks: finishedTasks, now, chainOf, nameOf, onOpen, store, key: 'rows' }),
           finishedTasks.length > 0 ? h('div', { className: 'ar-deckBar', key: 'actions' }, h('button', {
             type: 'button', className: 'ar-btn', onClick: () => { void store.sendAction('task.clear', '', '', {}); },
           }, t('deck.clear'))) : null,
