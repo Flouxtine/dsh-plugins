@@ -11,6 +11,7 @@
  * and its own DSH services. It never writes to another application's state.
  */
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -1489,6 +1490,8 @@ async function collectAlma() {
 const ORCH_FILE = 'agent-runtimes-orchestration.json';
 const ORCH_TASK_CAP = 60;
 const ORCH_PROMPT_MAX = 4000;
+const ORCH_RESULT_MAX = 64000;
+const ORCH_CHAIN_PROMPT_MAX = ORCH_RESULT_MAX + ORCH_PROMPT_MAX * 2;
 // Chains hand each step's output to the next, so only channels that report a
 // result take part: the UI-scripting targets submit a task but never hear
 // back, and a silent step would stall the whole chain.
@@ -1536,9 +1539,7 @@ function updateTask(taskId, patch) {
 
 /** {input} is the chain's original ask; {prev} is the last step's output. */
 function fillTemplate(template, vars) {
-  return String(template || '')
-    .replace(/\{input\}/g, () => vars.input)
-    .replace(/\{prev\}/g, () => vars.prev);
+  return String(template || '').replace(/\{(input|prev)\}/g, (_, key) => vars[key] ?? '');
 }
 
 function normalizeChainRow(input) {
@@ -1593,12 +1594,13 @@ async function spawnDshSession(ctx, prompt) {
   const created = await controller.create({});
   const sessionId = created !== null && typeof created === 'object' && typeof created.sessionId === 'string' ? created.sessionId : '';
   if (sessionId === '') throw new Error('session-create-failed');
-  await controller.prompt({
+  const receipt = await controller.prompt({
     requestId: orchId('r'),
     sessionId,
     mode: 'queue',
     content: [{ type: 'text', text: prompt }],
-  });
+  }, new AbortController().signal);
+  if (receipt?.accepted !== true) throw new Error('session-prompt-not-accepted');
   return sessionId;
 }
 
@@ -1610,16 +1612,11 @@ async function spawnDshSession(ctx, prompt) {
 async function dispatchTaskInto(ctx, task) {
   if (task.runtimeId === 'dsh') {
     const sessionId = await spawnDshSession(ctx, task.prompt);
-    return { status: 'running', sessionId, startedAt: Date.now() };
+    return { status: 'running', sessionId };
   }
   if (task.runtimeId === 'axon') {
-    const result = await axonInvoke(ctx, { task: task.prompt, mode: 'new' });
-    return {
-      status: 'done',
-      sessionId: result.sessionId,
-      result: String(result.reply || '').slice(0, 600),
-      finishedAt: Date.now(),
-    };
+    const result = await axonInvoke(ctx, { task: task.prompt, mode: 'new', trackSession: false });
+    return axonTaskOutcome(result);
   }
   const target = EXTERNAL_APPROVAL_TARGETS[task.runtimeId];
   if (target !== undefined) {
@@ -1630,17 +1627,81 @@ async function dispatchTaskInto(ctx, task) {
   throw new Error('unsupported-runtime');
 }
 
-async function startTask(ctx, runtimeId, prompt, origin, meta = {}) {
+function axonTaskOutcome(response, previous = '') {
+  const now = Date.now();
+  const result = (response.reply || '').slice(0, ORCH_RESULT_MAX);
+  if (response.status < 200 || response.status >= 300) {
+    return { status: 'failed', error: `axon-http-${response.status}`, finishedAt: now };
+  }
+  if (response.failure) return { status: 'failed', result, sessionId: response.sessionId, error: response.failure, finishedAt: now };
+  if (response.terminal && response.sessionStatus === 'completed') return { status: 'done', result, sessionId: response.sessionId, finishedAt: now };
+  if (response.terminal && response.sessionStatus === 'pending_approval' && response.sessionId && response.runId && response.approval) {
+    return { status: 'waiting', result: result || previous, sessionId: response.sessionId, runId: response.runId,
+      approval: response.approval, decisionNonce: randomUUID() };
+  }
+  return { status: 'failed', result, sessionId: response.sessionId, error: 'axon-completion-not-confirmed', finishedAt: now };
+}
+
+function isActiveTask(task) {
+  return ['pending', 'running', 'waiting'].includes(task.status);
+}
+
+function isWaitingHandoff(task, state) {
+  if (!task.chainRunId || task.status !== 'done') return false;
+  const steps = task.remainingSteps ?? state.chains.find((chain) => chain.id === task.chainId)?.steps.slice(task.stepIndex + 1);
+  return !!steps?.length && !state.tasks.some((row) => row.chainRunId === task.chainRunId && row.stepIndex > task.stepIndex);
+}
+
+function canDecideAxon(task) {
+  return task.runtimeId === 'axon' && task.status === 'waiting' && !!task.runId && !!task.approval && !!task.decisionNonce;
+}
+
+const axonDecisionInFlight = new Set();
+
+async function decideAxonTask(ctx, id, nonce, allow) {
+  const task = readOrchestration().tasks.find((row) => row.id === id);
+  if (!task || !canDecideAxon(task) || task.decisionNonce !== nonce || typeof allow !== 'boolean' || axonDecisionInFlight.has(id)) {
+    throw new Error('axon-decision-unavailable');
+  }
+  const ids = task.approval.split(',').map((part) => part.trim()).filter(Boolean);
+  if (ids.length === 0) throw new Error('axon-decision-unavailable');
+  axonDecisionInFlight.add(id);
+  try {
+    const response = await axonInvoke(ctx, {
+      mode: 'continue', sessionId: task.sessionId, runId: task.runId, trackSession: false,
+      approved: Object.fromEntries(ids.map((key) => [key, allow])),
+    });
+    if (response.status < 200 || response.status >= 300) throw new Error(`axon-http-${response.status}`);
+    if (!response.terminal && !response.failure) throw new Error('axon-decision-not-confirmed');
+    const outcome = axonTaskOutcome({ ...response, sessionId: response.sessionId || task.sessionId }, task.result);
+    const rejected = !allow || task.approvalRejected === true;
+    if (rejected && outcome.status !== 'waiting') {
+      updateTask(id, { ...outcome, status: 'failed', error: response.failure || 'axon-approval-rejected', finishedAt: Date.now() });
+    } else updateTask(id, { ...outcome, approvalRejected: rejected });
+  } finally {
+    axonDecisionInFlight.delete(id);
+  }
+}
+
+function startTask(ctx, runtimeId, prompt, origin, meta = {}) {
   const state = readOrchestration();
+  const text = String(prompt);
+  if (!CHAIN_RUNTIMES.includes(runtimeId) && !Object.hasOwn(EXTERNAL_APPROVAL_TARGETS, runtimeId)) throw new Error('unsupported-runtime');
+  if (state.tasks.filter(isActiveTask).length >= ORCH_TASK_CAP) throw new Error('task-capacity-reached');
+  if (text.trim() === '') throw new Error('missing-prompt');
+  if (text.length > (origin === 'chain' ? ORCH_CHAIN_PROMPT_MAX : ORCH_PROMPT_MAX)) throw new Error('prompt-too-long');
   const task = {
     id: orchId('t'),
     seq: Date.now(),
     runtimeId,
-    prompt: String(prompt).slice(0, ORCH_PROMPT_MAX),
+    prompt: text,
     origin,
     chainRunId: typeof meta.chainRunId === 'string' ? meta.chainRunId : '',
     chainId: typeof meta.chainId === 'string' ? meta.chainId : '',
     stepIndex: typeof meta.stepIndex === 'number' ? meta.stepIndex : -1,
+    chainName: meta.chainName,
+    stepCount: meta.remainingSteps === undefined ? undefined : meta.stepIndex + 1 + meta.remainingSteps.length,
+    remainingSteps: meta.remainingSteps,
     input: typeof meta.input === 'string' ? meta.input.slice(0, ORCH_PROMPT_MAX) : '',
     status: 'pending',
     sessionId: '',
@@ -1651,7 +1712,8 @@ async function startTask(ctx, runtimeId, prompt, origin, meta = {}) {
     finishedAt: 0,
   };
   state.tasks.unshift(task);
-  state.tasks = state.tasks.slice(0, ORCH_TASK_CAP);
+  let historical = 0;
+  state.tasks = state.tasks.filter((row) => isActiveTask(row) || isWaitingHandoff(row, state) || historical++ < ORCH_TASK_CAP);
   writeOrchestration(state);
   void executeTask(ctx, task.id);
   return task;
@@ -1684,12 +1746,14 @@ function runChain(ctx, chainId, input) {
   }
   const chainRunId = orchId('c');
   const first = chain.steps[0];
-  void startTask(ctx, first.runtimeId, fillTemplate(first.prompt, { input, prev: input }), 'chain', {
-    chainRunId,
-    chainId: chain.id,
-    stepIndex: 0,
-    input,
-  });
+  input = input.slice(0, ORCH_PROMPT_MAX);
+  try {
+    startTask(ctx, first.runtimeId, fillTemplate(first.prompt, { input, prev: input }), 'chain', {
+      chainRunId, chainId: chain.id, chainName: chain.name, stepIndex: 0, input, remainingSteps: chain.steps.slice(1),
+    });
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
   return { ok: true, chainRunId };
 }
 
@@ -1704,37 +1768,36 @@ function advanceChains(ctx) {
   for (const task of state.tasks) {
     if (task.origin !== 'chain' || task.chainRunId === '') continue;
     const current = latest.get(task.chainRunId);
-    if (current === undefined || (task.seq || 0) > (current.seq || 0)) latest.set(task.chainRunId, task);
+    if (current === undefined || task.stepIndex > current.stepIndex) latest.set(task.chainRunId, task);
   }
   for (const task of latest.values()) {
-    if (task.status !== 'done') continue;
+    if (task.status !== 'done' || task.handoffError) continue;
     const chain = state.chains.find((row) => row.id === task.chainId);
-    if (chain === undefined) continue;
-    const next = chain.steps[task.stepIndex + 1];
+    const [next, ...remainingSteps] = task.remainingSteps ?? chain?.steps.slice(task.stepIndex + 1) ?? [];
     if (next === undefined) continue;
-    void startTask(ctx, next.runtimeId, fillTemplate(next.prompt, {
-      input: typeof task.input === 'string' ? task.input : '',
-      prev: task.result,
-    }), 'chain', {
-      chainRunId: task.chainRunId,
-      chainId: chain.id,
-      stepIndex: task.stepIndex + 1,
-      input: typeof task.input === 'string' ? task.input : '',
-    });
+    const input = task.input ?? '';
+    try {
+      // A requested handoff must not silently substitute an empty reply.
+      if (next.prompt.includes('{prev}') && !task.result?.trim()) throw new Error('chain-empty-result');
+      startTask(ctx, next.runtimeId, fillTemplate(next.prompt, { input, prev: task.result }), 'chain', {
+        chainRunId: task.chainRunId, chainId: task.chainId, chainName: task.chainName ?? chain?.name,
+        stepIndex: task.stepIndex + 1, input, remainingSteps,
+      });
+    } catch (error) {
+      updateTask(task.id, { handoffError: true, status: 'failed', error: error.message });
+    }
   }
 }
 
-/** A spawned Harness session settles once its turn closes after dispatch. */
 /**
  * The deck's result preview follows the subagent seam's canonical rule: the
  * last non-empty assistant message wins, else the accumulated stream text.
  * Only text blocks carry preview text; tool calls do not.
  */
-function dshTaskReply(events, since) {
+function dshTaskReply(events) {
   let messageText = '';
   let streamText = '';
   for (const event of events) {
-    if (typeof event.time === 'number' && event.time < since) continue;
     if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') continue;
     const data = event.data !== null && typeof event.data === 'object' ? event.data : null;
     if (event.type === 'assistant/message' && data !== null && data.message !== null && typeof data.message === 'object') {
@@ -1747,11 +1810,26 @@ function dshTaskReply(events, since) {
     }
     if (data !== null && Array.isArray(data.stream)) {
       for (const piece of data.stream) {
-        if (piece !== null && typeof piece === 'object' && typeof piece.text === 'string') streamText += piece.text;
+        if (piece?.type === 'text-chunks' && Array.isArray(piece.texts)) streamText += piece.texts.join('');
+        else if (piece?.type === 'chunk' && piece.chunk?.type === 'text-delta') streamText += piece.chunk.text;
       }
     }
   }
   return messageText !== '' ? messageText : streamText;
+}
+
+/** The task owns the first turn of its freshly created Session, not later chat turns. */
+function dshTaskOutcome(events) {
+  const start = events.findIndex((event) => event.type === 'turn/start');
+  if (start === -1) return null;
+  const turn = events[start].data.turn;
+  const end = events.findIndex((event, index) => index > start && event.type === 'turn/end' && event.data.turn === turn);
+  if (end === -1) return null;
+  const reason = events[end].data.reason;
+  const result = dshTaskReply(events.slice(start + 1, end)).slice(0, ORCH_RESULT_MAX);
+  return reason?.kind === 'completed'
+    ? { status: 'done', result }
+    : { status: 'failed', result, error: reason?.error?.message || `dsh-turn-${reason?.kind ?? 'unknown'}` };
 }
 
 function settleDshTasks(ctx) {
@@ -1771,27 +1849,13 @@ function settleDshTasks(ctx) {
   for (const task of pending) {
     const session = byId.get(task.sessionId);
     if (session === undefined) continue;
+    let outcome;
     try {
-      const boundary = ctx.agents && typeof ctx.agents.turnBoundaryOf === 'function' ? ctx.agents.turnBoundaryOf(session) : null;
-      const openTurn = boundary !== null && boundary.openTurnStartSeq !== null && boundary.openTurnStartSeq !== undefined;
-      const openStep = boundary !== null && boundary.lastStepBoundary !== null
-        && boundary.lastStepBoundary !== undefined
-        && boundary.lastStepBoundary.kind === 'start';
-      if (openTurn || openStep) continue;
+      outcome = dshTaskOutcome(session.ownEvents());
     } catch {
       continue;
     }
-    let answered = false;
-    let reply = '';
-    try {
-      const events = session.ownEvents();
-      answered = events.some((event) => (event.time || 0) >= task.startedAt);
-      reply = dshTaskReply(events, task.startedAt);
-    } catch {
-      answered = false;
-    }
-    if (!answered) continue;
-    updateTask(task.id, { status: 'done', finishedAt: Date.now(), result: reply.slice(0, 600) });
+    if (outcome !== null) updateTask(task.id, { ...outcome, finishedAt: Date.now() });
   }
 }
 
@@ -1814,7 +1878,9 @@ function runDueAutomations(ctx) {
   }
   if (fires.length === 0) return;
   writeOrchestration(state);
-  for (const fire of fires) fire();
+  for (const fire of fires) {
+    try { fire(); } catch { /* A stale schedule must not stop snapshot polling. */ }
+  }
 }
 
 const COLLECTORS = [
@@ -2204,18 +2270,25 @@ async function axonInvoke(ctx, request) {
   const text = await readResponse(response, 120000, 200000);
   const parsed = parseAxonStream(text);
 
-  if (parsed.sessionId !== '') {
-    writeAxonState({ lastSession: parsed.sessionId });
-    upsertAxonSession(parsed.sessionId, parsed.reply, parsed.status, typeof request.task === 'string' ? request.task : '');
+  // Deck-dispatched runs pass trackSession: false so they stay inside the
+  // task deck: the runtime card must not mirror them as approvals, and its
+  // lastRunId must not offer a nonce-bypassing resume of a deck run.
+  if (request.trackSession !== false) {
+    if (parsed.sessionId !== '') {
+      writeAxonState({ lastSession: parsed.sessionId });
+      upsertAxonSession(parsed.sessionId, parsed.reply, parsed.status, typeof request.task === 'string' ? request.task : '');
+    }
+    if (parsed.runId !== '') writeAxonState({ lastRunId: parsed.runId });
+    if (parsed.approval !== '') writeAxonState({ lastApproval: parsed.approval });
   }
-  if (parsed.runId !== '') writeAxonState({ lastRunId: parsed.runId });
-  if (parsed.approval !== '') writeAxonState({ lastApproval: parsed.approval });
 
   return {
     status: response.status,
     sessionId: parsed.sessionId,
     runId: parsed.runId,
     approval: parsed.approval,
+    terminal: parsed.terminal,
+    failure: parsed.failure,
     sessionStatus: parsed.status,
     reply: parsed.reply,
     raw: text,
@@ -2251,13 +2324,19 @@ function axonSessionStatus(status) {
  */
 function parseAxonStream(text) {
   let reply = '';
+  let finalReply = '';
   let sessionId = '';
   let runId = '';
   let approval = '';
   let status = '';
-  for (const line of text.split('\n')) {
-    if (!line.startsWith('data:')) continue;
-    const payload = line.slice(5).trim();
+  let terminal = false;
+  let failure = '';
+  const blockText = (blocks) => Array.isArray(blocks) ? blocks
+    .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text).join('') : '';
+  for (const frame of text.split(/\r?\n\r?\n/)) {
+    const lines = frame.split(/\r?\n/);
+    const payload = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n').trim();
     if (payload === '' || payload === '[DONE]') continue;
     let event;
     try {
@@ -2265,6 +2344,9 @@ function parseAxonStream(text) {
     } catch {
       continue;
     }
+    if (!event || typeof event !== 'object') continue;
+    const type = lines.find((line) => line.startsWith('event:'))?.slice(6).trim() || event.type;
+    if (type === 'invoke_error' || type === 'invoke_cancelled' || type === 'error') failure = `axon-${type.replaceAll('_', '-')}`;
     if (typeof event.session_id === 'string' && event.session_id !== '') sessionId = event.session_id;
     if (typeof event.run_id === 'string' && event.run_id !== '') runId = event.run_id;
     if (typeof event.session_status === 'string' && event.session_status !== '') status = event.session_status;
@@ -2272,14 +2354,22 @@ function parseAxonStream(text) {
       const calls = event.approval_notice.call_ids || event.approval_notice.callIds;
       if (Array.isArray(calls) && calls.length > 0) approval = calls.join(',');
     }
-    const content = event.task_result && Array.isArray(event.task_result.contents) ? event.task_result.contents : null;
-    if (content !== null) {
-      for (const block of content) {
-        if (block !== null && typeof block === 'object' && typeof block.text === 'string') reply += block.text;
+    if (type === 'invoke_response_update') reply += blockText(event.task_result?.contents);
+    if (type === 'invoke_completed') {
+      terminal = true;
+      status = typeof event.session_status === 'string' ? event.session_status : '';
+      if (event.approvals && typeof event.approvals === 'object') {
+        approval = Object.entries(event.approvals).filter(([, value]) => value === 'pending').map(([id]) => id).join(',');
       }
+      const messages = event.task_result?.messages;
+      if (Array.isArray(messages)) {
+        finalReply = messages.filter((message) => message?.role === 'assistant').map((message) => blockText(message.contents)).join('');
+      }
+      finalReply ||= blockText(event.task_result?.contents);
+      break;
     }
   }
-  return { reply, sessionId, runId, approval, status };
+  return { reply: finalReply || reply, sessionId, runId, approval, status, terminal, failure };
 }
 
 /* ------------------------------------------------------------------ */
@@ -2502,7 +2592,8 @@ export function apply(ctx) {
       settleDshTasks(ctx);
       advanceChains(ctx);
       const orch = readOrchestration();
-      next.tasks = orch.tasks.slice(0, 20);
+      next.tasks = [...orch.tasks.filter(isActiveTask), ...orch.tasks.filter((task) => !isActiveTask(task)).slice(0, 20)]
+        .map(({ approval, runId, remainingSteps, input, ...task }) => ({ ...task, canDecide: canDecideAxon({ ...task, approval, runId }) }));
       next.chains = orch.chains;
       next.automations = orch.automations;
       snapshot = next;
@@ -2733,6 +2824,18 @@ export function apply(ctx) {
             })();
             return;
           }
+          if (action === 'task.axonDecision') {
+            void (async () => {
+              try {
+                await decideAxonTask(ctx, parsed.taskId, parsed.decisionNonce, parsed.allow);
+                reply(200, { ok: true });
+                void refresh();
+              } catch (error) {
+                reply(200, { ok: false, error: error.message });
+              }
+            })();
+            return;
+          }
           if (action === 'runChain') {
             const chainId = typeof parsed.chainId === 'string' ? parsed.chainId : '';
             const input = typeof parsed.input === 'string' ? parsed.input : '';
@@ -2809,7 +2912,7 @@ export function apply(ctx) {
           }
           if (action === 'task.clear') {
             const state = readOrchestration();
-            state.tasks = state.tasks.filter((row) => row.status === 'running' || row.status === 'pending');
+            state.tasks = state.tasks.filter((row) => isActiveTask(row) || isWaitingHandoff(row, state));
             writeOrchestration(state);
             reply(200, { ok: true });
             return;

@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
     const REMINDER_MS = 14000;
     const NOTIFY_KEY = 'dsh.local.agent-runtimes.notify';
     const HIVE_KEY = 'dsh.local.agent-runtimes.hive';
+    const HIVE_METRIC_KEY = 'dsh.local.agent-runtimes.hive-metric';
     // Four faces share one key now; older builds only knew the comb/list
     // pair, so their HIVE_KEY choice seeds the default.
     const VIEW_KEY = 'dsh.local.agent-runtimes.view';
@@ -59,8 +60,12 @@ window.__ModuleLoader__.load({
         'deck.sent': 'Task dispatched.',
         'deck.sendFailed': 'Dispatch failed: {error}',
         'deck.fireNote': 'Submits through UI scripting; no completion feedback.',
-        'deck.tasks': 'Task runs',
-        'deck.tasksEmpty': 'No task runs yet.',
+        'deck.active': 'Active tasks',
+        'deck.activeEmpty': 'No active tasks.',
+        'deck.history': 'Task history',
+        'deck.tasksEmpty': 'No finished tasks yet.',
+        'deck.result': 'Result',
+        'deck.unknownError': 'Unknown error',
         'deck.clear': 'Clear finished',
         'deck.chains': 'Chains',
         'deck.chainsEmpty': 'No chains yet. A chain hands each step\u2019s answer to the next as {prev}.',
@@ -68,6 +73,7 @@ window.__ModuleLoader__.load({
         'deck.chainName': 'Chain name',
         'deck.stepRuntime': 'Runtime',
         'deck.stepPrompt': 'Prompt ({input} = the chain\u2019s ask, {prev} = last step\u2019s answer)',
+        'deck.removeStep': 'Remove step {n}',
         'deck.addStep': 'Add step',
         'deck.runChain': 'Run chain',
         'deck.chainInput': 'Input for the chain',
@@ -78,7 +84,7 @@ window.__ModuleLoader__.load({
         'deck.saved': 'Saved.',
         'deck.deleted': 'Deleted.',
         'deck.runFailed': 'Could not run: {error}',
-        'deck.automations': 'Automations',
+        'deck.automations': 'Schedules',
         'deck.autosEmpty': 'No automations yet. An automation re-dispatches a task or a chain on a fixed interval.',
         'deck.newAutomation': 'New automation',
         'deck.autoName': 'Name',
@@ -93,15 +99,31 @@ window.__ModuleLoader__.load({
         'deck.openSession': 'Open session',
         'task.pending': 'Queued',
         'task.running': 'Running',
+        'task.waiting': 'Waiting for approval',
         'task.done': 'Done',
         'task.failed': 'Failed',
         'task.sent': 'Sent',
         'task.step': 'step {n}/{total}',
         'usage.title': 'Local usage',
-        'usage.hint': 'What each runtime meters on this machine.',
+        'usage.runtimeTitle': 'Local usage · {name}',
+        'usage.hint': 'Local readings grouped by unit. Different units are not added together.',
         'usage.none': 'No local usage data.',
+        'usage.credits': 'Credits',
+        'usage.tokens': 'Tokens',
+        'usage.session': 'Current or recent session',
+        'usage.period.today': 'Today',
+        'usage.period.week': '7 days',
+        'usage.period.total': 'All time',
+        'usage.untyped': 'Readings without a reported unit',
+        'usage.noData': 'No data',
         'approval.title': 'Needs your approval',
+        'approval.deckWaiting': '{count} task deck approvals pending',
+        'approval.openDeck': 'Open task deck',
+        'hive.modes': 'Honeycomb display',
+        'hive.state': 'State',
+        'hive.usage': 'Usage',
         'hive.hint': 'Pick a cell to open that runtime\u2019s card.',
+        'hive.usageHint': 'Pick a cell to see that runtime\u2019s usage readings.',
         'activity.title': 'Recent activity',
         'activity.empty': 'No activity recorded yet.',
         'activity.newSession': 'new session',
@@ -259,8 +281,12 @@ window.__ModuleLoader__.load({
         'deck.sent': '任务已派发。',
         'deck.sendFailed': '派发失败：{error}',
         'deck.fireNote': '通过界面脚本提交，无完成反馈。',
-        'deck.tasks': '任务记录',
-        'deck.tasksEmpty': '还没有任务记录。',
+        'deck.active': '进行中的任务',
+        'deck.activeEmpty': '没有进行中的任务。',
+        'deck.history': '任务历史',
+        'deck.tasksEmpty': '没有已结束的任务。',
+        'deck.result': '结果',
+        'deck.unknownError': '未知错误',
         'deck.clear': '清除已结束',
         'deck.chains': '接力链',
         'deck.chainsEmpty': '还没有接力链。链会把上一步的回答作为 {prev} 传给下一步。',
@@ -268,6 +294,7 @@ window.__ModuleLoader__.load({
         'deck.chainName': '链名称',
         'deck.stepRuntime': '运行时',
         'deck.stepPrompt': '提示词（{input} = 链的输入，{prev} = 上一步回答）',
+        'deck.removeStep': '移除步骤 {n}',
         'deck.addStep': '添加步骤',
         'deck.runChain': '运行链',
         'deck.chainInput': '链输入',
@@ -278,7 +305,7 @@ window.__ModuleLoader__.load({
         'deck.saved': '已保存。',
         'deck.deleted': '已删除。',
         'deck.runFailed': '无法运行：{error}',
-        'deck.automations': '定时自动化',
+        'deck.automations': '定时任务',
         'deck.autosEmpty': '还没有自动化。自动化按固定间隔重新派发一个任务或一条链。',
         'deck.newAutomation': '新建自动化',
         'deck.autoName': '名称',
@@ -293,15 +320,31 @@ window.__ModuleLoader__.load({
         'deck.openSession': '打开会话',
         'task.pending': '排队中',
         'task.running': '运行中',
+        'task.waiting': '等待审批',
         'task.done': '已完成',
         'task.failed': '失败',
         'task.sent': '已提交',
         'task.step': '步骤 {n}/{total}',
         'usage.title': '本地用量',
-        'usage.hint': '各运行时在本机记录的用量。',
+        'usage.runtimeTitle': '本地用量 · {name}',
+        'usage.hint': '按单位展示本地读数，不合计不同单位的用量。',
         'usage.none': '暂无本地用量数据。',
+        'usage.credits': '积分',
+        'usage.tokens': '令牌',
+        'usage.session': '当前或最近的会话',
+        'usage.period.today': '今日',
+        'usage.period.week': '7 日',
+        'usage.period.total': '累计',
+        'usage.untyped': '未标明单位的读数',
+        'usage.noData': '暂无数据',
         'approval.title': '需要你审批',
+        'approval.deckWaiting': '任务台有 {count} 项待审批',
+        'approval.openDeck': '打开任务台',
+        'hive.modes': '蜂巢显示内容',
+        'hive.state': '状态',
+        'hive.usage': '用量',
         'hive.hint': '点击蜂巢格展开对应运行时的卡片。',
+        'hive.usageHint': '点击蜂巢格查看对应运行时的用量读数。',
         'activity.title': '最近动态',
         'activity.empty': '暂无动态。',
         'activity.newSession': '新会话',
@@ -477,7 +520,7 @@ window.__ModuleLoader__.load({
 .ar-approvalTitle { font-weight: 600; font-size: 12.5px; }
 .ar-approvalReason { color: var(--dsw-alias-label-secondary); font-size: 12px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-approvalTime { color: var(--dsw-alias-label-secondary); font-size: 11.5px; flex: none; }
-.ar-approvalActions { display: flex; gap: 6px; margin-top: 8px; }
+.ar-approvalActions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
 .ar-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 300px) { .ar-stats { grid-template-columns: 1fr; } }
@@ -497,7 +540,7 @@ window.__ModuleLoader__.load({
    as well shifts a short row by its own midpoint, which lands its hexes on
    the tips of the row above instead of between them — the hexagons then
    overlap, and a click on a tip opened the runtime below it. */
-.ar-hive { --hex-w: 124px; --hex-h: 143px; display: flex; flex-direction: column; align-items: flex-start; width: fit-content; margin: 0 auto; padding: 6px 0 4px; }
+.ar-hive { --hex-w: 124px; --hex-h: 143px; display: flex; flex-direction: column; align-items: flex-start; width: fit-content; max-width: 100%; margin: 0 auto; padding: 6px 0 4px; }
 .ar-hiveRow { display: flex; gap: 4px; }
 .ar-hiveRow + .ar-hiveRow { margin-top: calc(var(--hex-h) * -0.25); }
 .ar-hiveRow:nth-child(even) { margin-left: calc((var(--hex-w) + 4px) / 2); }
@@ -505,13 +548,11 @@ window.__ModuleLoader__.load({
    actually needs, measured on the panel itself — a viewport media query would
    test the window, not the column the panel lives in. */
 @container (max-width: 580px) {
-  .ar-hiveRow { flex-wrap: wrap; }
-  .ar-hiveRow + .ar-hiveRow { margin-top: 4px; }
-  .ar-hiveRow:nth-child(even) { margin-left: 0; }
+  .ar-hive { flex-flow: row wrap; justify-content: center; gap: 4px; }
+  .ar-hiveRow { display: contents; }
 }
 .ar-hexBtn { appearance: none; width: var(--hex-w); height: var(--hex-h); padding: 0; border: 0; background: none; cursor: pointer; flex: none; position: relative; pointer-events: none; }
 .ar-hexBtn:focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 3px; z-index: 1; }
-.ar-hexBtn--absent { opacity: 0.55; }
 .ar-hexFrame { width: 100%; height: 100%; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--dsw-alias-border-l2); display: flex; pointer-events: auto; cursor: pointer; }
 .ar-hexFrame:hover .ar-hex { background: var(--dsw-alias-bg-layer-2); }
 .ar-hexFrame--running { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 65%, var(--dsw-alias-border-l2)); }
@@ -524,6 +565,7 @@ window.__ModuleLoader__.load({
 .ar-hexMeta { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.25; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-hexWarn { color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary)); font-weight: 650; }
 .ar-hiveWrap { display: flex; flex-direction: column; gap: 10px; }
+.ar-hiveModes { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
 .ar-hiveHint { color: var(--dsw-alias-label-secondary); font-size: 12px; text-align: center; padding: 6px 0 2px; }
 .ar-stat { border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
 .ar-statLabel { color: var(--dsw-alias-label-secondary); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -563,7 +605,7 @@ window.__ModuleLoader__.load({
 
 .ar-pill { font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .ar-pill--running { color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 52%, var(--dsw-alias-label-primary)); border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent); }
-.ar-pill--waiting { color: var(--dsw-alias-state-warn-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); }
+.ar-pill--waiting { color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-label-primary)); border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); }
 .ar-pill--error { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); }
 .ar-pill--stopped { color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); }
 .ar-count { font-size: 10.5px; font-weight: 650; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 999px; background: var(--dsw-alias-state-warn-primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
@@ -602,26 +644,49 @@ window.__ModuleLoader__.load({
 .ar-toastClose { margin-left: auto; }
 .ar-btn { appearance: none; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
 .ar-btn--primary { background: var(--dsw-alias-brand-primary); border-color: transparent; color: #fff; }
+`;
+
+    const DECK_CSS = `
 .ar-deck { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .ar-deckSection { display: flex; flex-direction: column; gap: 10px; }
+.ar-deckHeading { margin: 0; }
 .ar-deckComposer { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 10px; padding: 12px; }
 .ar-deckBar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ar-taskList { display: flex; flex-direction: column; gap: 8px; }
+.ar-deckFold { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.ar-deckFold > summary { cursor: pointer; min-height: 32px; padding: 8px 12px; color: var(--dsw-alias-label-primary); font-weight: 650; overflow-wrap: anywhere; }
+.ar-deckFold[open] > summary { border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.ar-deckFold > .ar-deckSection { padding: 10px 12px 12px; }
+.ar-deckCount { margin-inline-start: 6px; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+.ar-taskList { display: flex; flex-direction: column; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .ar-taskRow { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 10px 12px; min-width: 0; }
 .ar-taskMain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .ar-taskHead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ar-taskStatus { font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
-.ar-taskStatus--done { color: #16a34a; border-color: rgba(22, 163, 74, 0.35); }
-.ar-taskStatus--running { color: #d97706; border-color: rgba(217, 119, 6, 0.35); }
-.ar-taskStatus--failed { color: #dc2626; border-color: rgba(220, 38, 38, 0.35); }
-.ar-taskStatus--sent { color: #2563eb; border-color: rgba(37, 99, 235, 0.35); }
-.ar-taskChain { color: var(--dsw-alias-label-secondary); font-size: 11px; }
-.ar-taskTime { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-left: auto; }
-.ar-taskPrompt { font-size: 13px; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ar-taskResult { font-size: 12px; color: var(--dsw-alias-label-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ar-taskError { font-size: 12px; color: #dc2626; }
+.ar-taskStatus--done { border-color: var(--dsw-alias-state-success-primary); }
+.ar-taskStatus--running { border-color: var(--dsw-alias-brand-primary); }
+.ar-taskStatus--waiting { border-color: var(--dsw-alias-state-warn-primary); }
+.ar-taskStatus--failed { border-color: var(--dsw-alias-state-error-primary); }
+.ar-taskChain { color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.ar-taskTime { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-inline-start: auto; }
+.ar-taskPrompt { font-size: 13px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ar-taskProgress { display: block; width: 100%; height: 4px; accent-color: var(--dsw-alias-brand-primary); }
+.ar-taskDetails > summary { cursor: pointer; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 24px; overflow-wrap: anywhere; }
+.ar-taskDetails[open] .ar-taskPreview { display: none; }
+.ar-taskPreview { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--dsw-alias-label-secondary); line-height: 1.5; }
+.ar-taskResult { margin: 4px 0; padding: 8px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.ar-deck summary:focus-visible, .ar-taskResult:focus-visible, .ar-stepPrompt:focus-visible, .ar-deckBar select:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.ar-taskError { font-size: 12px; color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-label-primary)); overflow-wrap: anywhere; }
 .ar-usageRow { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 10px 12px; }
 .ar-usageFigures { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.ar-usageReadings { display: grid; gap: 4px; margin: 3px 0 0; }
+.ar-usageReadings > div { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.ar-usageReadings dt { flex: 1 1 8rem; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.ar-usageReadings dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ar-deck .ar-btn, .ar-hiveModes .ar-btn { min-height: 24px; }
+.ar-deck .ar-crActions, .ar-deck .ar-crRow { flex-wrap: wrap; }
+.ar-deck .ar-crRowMain { flex-basis: 8rem; }
+.ar-deckBar select, .ar-stepPrompt { max-width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; padding: 6px 8px; }
+.ar-stepPrompt { resize: vertical; }
 `;
 
     const RUNTIME_BADGES = {
@@ -687,8 +752,13 @@ window.__ModuleLoader__.load({
           runtimeId: task.runtimeId,
           origin: task.origin,
           chainId: task.chainId,
+          chainName: task.chainName,
+          stepCount: task.stepCount,
           stepIndex: task.stepIndex,
+          prompt: task.prompt,
           status: task.status,
+          canDecide: task.canDecide,
+          decisionNonce: task.decisionNonce,
           sessionId: task.sessionId,
           result: task.result,
           error: task.error,
@@ -947,7 +1017,37 @@ window.__ModuleLoader__.load({
       return usage.filter((entry) => entry !== null && typeof entry === 'object'
         && typeof entry.provider === 'string'
         && typeof entry.feature === 'string'
-        && typeof entry.used === 'number');
+        && Number.isFinite(entry.used));
+    }
+
+    function usageGroupsOf(runtime) {
+      const groups = new Map();
+      const put = (id, label, reading, compact, cellLabel = label) => {
+        if (!groups.has(id)) groups.set(id, { id, label, readings: [], compact, cellLabel });
+        groups.get(id).readings.push(reading);
+      };
+      const credits = creditUseOf(runtime);
+      if (credits !== null) {
+        for (const [key, amount] of Object.entries({ today: credits.today, week: credits.week, total: credits.total })) {
+          if (!Number.isFinite(amount)) continue;
+          // Translation keys preserve the periods (never sum across windows).
+          put('credits', t('usage.credits'), { label: t(`usage.period.${key}`), amount },
+            t(`credits.${key}`, { n: String(amount) }));
+        }
+      }
+      const tokens = runtime.active && runtime.active.tokens;
+      if (Number.isFinite(tokens) && tokens > 0) {
+        put('tokens', t('usage.tokens'), { label: t('usage.session'), amount: tokens },
+          formatTokens(tokens));
+      }
+      for (const entry of usageOf(runtime)) {
+        const unit = typeof entry.unit === 'string' ? entry.unit.trim() : '';
+        // Orca's readings currently have no unit. Do not assume that they are
+        // tokens, percentages, or credits (not even for numeric feature IDs).
+        put(unit ? `reported:${unit}` : 'untyped', unit || t('usage.untyped'),
+          { label: `${entry.provider} · ${entry.feature}`, amount: entry.used }, String(entry.used), unit || entry.feature);
+      }
+      return [...groups.values()];
     }
 
     function runtimeStatusKey(status) {
@@ -1000,7 +1100,8 @@ window.__ModuleLoader__.load({
     function PanelIcon(props) {
       const size = props.size || 16;
       const storeState = useStore();
-      const count = (storeState.snapshot.approvals || []).filter((row) => !storeState.dismissed.has(row.approvalId)).length;
+      const count = (storeState.snapshot.approvals || []).filter((row) => !storeState.dismissed.has(row.approvalId)).length
+        + waitingTaskCount(storeState.snapshot.tasks);
       return h('svg', {
         width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
         stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round',
@@ -1816,46 +1917,42 @@ window.__ModuleLoader__.load({
     }
 
     function HiveHex(props) {
-      const { runtime, selected, onSelect } = props;
-      const status = runtimeStatusKey(runtime.status);
+      const { runtime, selected, onSelect, mode } = props;
+      const usageMode = mode === 'usage';
+      const status = runtime.installed === true ? runtimeStatusKey(runtime.status) : 'absent';
       const sessions = Array.isArray(runtime.sessions) ? runtime.sessions : [];
       const approvals = Array.isArray(runtime.approvals) ? runtime.approvals : [];
-      // The visible cells are compact; the label carries the whole picture so
-      // a screen reader never has to infer it from the geometry.
-      const creditUse = creditUseOf(runtime);
-      const creditToday = creditUse !== null ? formatCredits(creditUse.today) : '';
-      const usage = usageOf(runtime);
-      const usageFirst = usage.length > 0 ? `${usage[0].feature} ${usage[0].used}` : '';
-      const label = [runtime.name, t(`status.${status}`), `${sessions.length} ${t('stats.sessions')}`]
-        .concat(creditToday !== '' ? [t('credits.today', { n: creditToday })] : [])
-        .concat(usageFirst !== '' ? [usageFirst] : [])
-        .concat(approvals.length > 0 ? [`${approvals.length} ${t('stats.pending')}`] : [])
-        .join(', ');
+      const group = usageMode && runtime.installed === true ? usageGroupsOf(runtime)[0] : undefined;
+      const sessionMeta = t('runtime.sessions', { count: sessions.length });
+      const approvalMeta = approvals.length > 0 ? t('header.pending', { count: approvals.length }) : '';
+      const label = [runtime.name, ...(
+        usageMode ? (group ? [...new Set([group.cellLabel, group.label]), group.compact] : [t('usage.noData')])
+          : [t(`status.${status}`), sessionMeta, approvalMeta]
+      )].filter(Boolean).join(', ');
       return h('button', {
         type: 'button',
-        className: `ar-hexBtn${selected ? ' ar-hexBtn--on' : ''}${runtime.installed !== true ? ' ar-hexBtn--absent' : ''}`,
+        className: `ar-hexBtn${selected ? ' ar-hexBtn--on' : ''}`,
         onClick: () => { onSelect(runtime.id); },
         'aria-pressed': selected === true,
         'aria-label': label,
         title: label,
-      }, h('div', { className: `ar-hexFrame ar-hexFrame--${status}` }, h('div', { className: 'ar-hex' }, [
+      }, h('span', { className: `ar-hexFrame${usageMode ? '' : ` ar-hexFrame--${status}`}` }, h('span', { className: 'ar-hex' }, [
         h('span', { className: 'ar-hexName', key: 'name' }, runtime.name),
-        h(Pill, { status, key: 'pill' }),
-        h('span', { className: 'ar-hexMeta', key: 'sessions' }, `${sessions.length} ${t('stats.sessions')}`),
-        creditToday !== ''
-          ? h('span', { className: 'ar-hexMeta', key: 'credits' }, t('credits.today', { n: creditToday }))
-          : null,
-        usageFirst !== ''
-          ? h('span', { className: 'ar-hexMeta', key: 'usage' }, usageFirst)
-          : null,
-        approvals.length > 0
-          ? h('span', { className: 'ar-hexMeta ar-hexWarn', key: 'approvals' }, `${approvals.length} ${t('stats.pending')}`)
-          : null,
+        ...(usageMode
+          ? [
+              h('span', { className: 'ar-hexMeta', key: 'unit' }, group ? group.cellLabel : t('usage.noData')),
+              group ? h('span', { className: 'ar-hexMeta', key: 'reading' }, group.compact) : null,
+            ]
+          : [
+              h(Pill, { status, key: 'pill' }),
+              h('span', { className: 'ar-hexMeta', key: 'sessions' }, sessionMeta),
+              approvalMeta ? h('span', { className: 'ar-hexMeta ar-hexWarn', key: 'approvals' }, approvalMeta) : null,
+            ]),
       ])));
     }
 
     function Hive(props) {
-      const { runtimes, selectedId, onSelect } = props;
+      const { runtimes, selectedId, onSelect, mode } = props;
       // Four cells per row keep the comb compact for the mainstream runtimes
       // plus absent ones; extra rows tessellate on their own.
       const stride = 4;
@@ -1866,7 +1963,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'ar-hive', key: 'hive' },
         rows.map((row, rowIndex) => h('div', { className: 'ar-hiveRow', key: `row-${rowIndex}` },
           row.map((runtime) => h(HiveHex, {
-            key: runtime.id, runtime,
+            key: runtime.id, runtime, mode,
             selected: selectedId === runtime.id,
             onSelect: (id) => { onSelect(id); },
           })))));
@@ -1877,6 +1974,104 @@ window.__ModuleLoader__.load({
     const DECK_TARGETS = ['dsh', 'axon', 'workbuddy', 'codebuddy', 'cursor'];
     const DECK_BLIND = ['workbuddy', 'codebuddy', 'cursor'];
     const CHAIN_TARGETS = ['dsh', 'axon'];
+
+    function taskIsActive(task) {
+      return task.status === 'pending' || task.status === 'running' || task.status === 'waiting';
+    }
+
+    function taskCanDecide(task) {
+      return task.runtimeId === 'axon' && task.status === 'waiting' && task.canDecide === true
+        && typeof task.decisionNonce === 'string' && task.decisionNonce !== '';
+    }
+
+    function waitingTaskCount(tasks) {
+      return Array.isArray(tasks) ? tasks.filter(taskCanDecide).length : 0;
+    }
+
+    function DeckFold({ title, count, children }) {
+      return h('details', { className: 'ar-deckFold' }, [
+        h('summary', { key: 'summary' }, [
+          title,
+          h('span', { className: 'ar-deckCount', key: 'count' }, `(${count})`),
+        ]),
+        h('div', { className: 'ar-deckSection', key: 'content' }, children),
+      ]);
+    }
+
+    function TaskResult({ result }) {
+      // Don't put large results in the collapsed row or its accessible name.
+      const [open, setOpen] = useState(false);
+      const trimmed = result.trim();
+      const preview = trimmed.slice(0, 160).replace(/\s+/g, ' ');
+      return h('details', { className: 'ar-taskDetails', onToggle: (event) => setOpen(event.currentTarget.open) }, [
+        h('summary', { key: 'summary' }, [
+          t('deck.result'),
+          h('span', { className: 'ar-taskPreview', 'aria-hidden': true, key: 'preview' },
+            `${preview}${trimmed.length > 160 ? '…' : ''}`),
+        ]),
+        open ? h('div', { className: 'ar-taskResult', key: 'result', role: 'region', 'aria-label': t('deck.result'), tabIndex: 0 }, result) : null,
+      ]);
+    }
+
+    function TaskDecision({ task, name, store }) {
+      const [busy, setBusy] = useState(false);
+      const submit = async (allow) => {
+        if (busy) return;
+        setBusy(true);
+        const reply = await store.sendAction('task.axonDecision', 'axon', '', {
+          taskId: task.id, decisionNonce: task.decisionNonce, allow,
+        });
+        if (reply && reply.ok === true) {
+          store.showMessage(t('action.decisionSent', { name }));
+        } else {
+          setBusy(false);
+          store.showMessage(reply && reply.error
+            ? t('deck.runFailed', { error: reply.error }) : t('action.decisionFailed', { name }));
+        }
+        void store.refresh();
+      };
+      return h('div', { className: 'ar-deckBar', 'aria-busy': busy }, [
+        h('button', { type: 'button', className: 'ar-btn ar-btn--primary', disabled: busy, key: 'allow', onClick: () => { void submit(true); } }, t('approval.allowOnce')),
+        h('button', { type: 'button', className: 'ar-btn', disabled: busy, key: 'reject', onClick: () => { void submit(false); } }, t('approval.reject')),
+      ]);
+    }
+
+    function TaskRows({ tasks, now, chainOf, nameOf, onOpen, store }) {
+      return h('ul', { className: 'ar-taskList', role: 'list' }, tasks.map((task) => {
+        const chain = task.chainId ? chainOf(task.chainId) : undefined;
+        const chainName = task.chainName || (chain && chain.name);
+        const stepCount = task.stepCount || (chain && chain.steps.length);
+        const step = chainName && stepCount > 0 && task.stepIndex >= 0
+          ? `${chainName} · ${t('task.step', { n: task.stepIndex + 1, total: stepCount })}`
+          : chainName;
+        const statusLabel = t(`task.${task.status}`);
+        const name = nameOf(task.runtimeId);
+        return h('li', { className: 'ar-taskRow', key: task.id }, [
+          h('span', { 'aria-hidden': true, key: 'badge' }, h(RuntimeBadge, { runtimeId: task.runtimeId })),
+          h('div', { className: 'ar-taskMain', key: 'main' }, [
+            h('div', { className: 'ar-taskHead', key: 'head' }, [
+              h('span', { className: 'ar-crName', key: 'runtime' }, name),
+              h('span', { className: `ar-taskStatus ar-taskStatus--${task.status}`, key: 'status' }, statusLabel),
+              step ? h('span', { className: 'ar-taskChain', key: 'step' }, step) : null,
+              h('span', { className: 'ar-taskTime', key: 'time' }, formatRelative(task.createdAt, now)),
+            ]),
+            h('div', { className: 'ar-taskPrompt', key: 'prompt', title: task.prompt }, task.prompt),
+            task.status === 'running' ? h('progress', { className: 'ar-taskProgress', 'aria-label': `${name}: ${statusLabel}`, key: 'progress' }) : null,
+            taskCanDecide(task)
+              ? h(TaskDecision, { task, name, store, key: `decision:${task.decisionNonce}` }) : null,
+            typeof task.error === 'string' && task.error !== ''
+              ? h('div', { className: 'ar-taskError', key: 'error' }, task.error) : null,
+            typeof task.result === 'string' && task.result !== ''
+              ? h(TaskResult, { result: task.result, key: 'result' }) : null,
+            task.runtimeId === 'dsh' && task.sessionId
+              ? h('div', { className: 'ar-deckBar', key: 'actions' }, h('button', {
+                type: 'button', className: 'ar-btn',
+                onClick: () => onOpen({ id: 'dsh', name }, { sessionId: task.sessionId }),
+              }, t('deck.openSession'))) : null,
+          ]),
+        ]);
+      }));
+    }
 
     /** The stored face, seeded from the pre-deck comb/list pair. */
     function readView() {
@@ -1904,6 +2099,10 @@ window.__ModuleLoader__.load({
       };
       const targets = DECK_TARGETS.filter((id) => id === 'dsh'
         || runtimes.some((row) => row.id === id && row.installed === true));
+      const activeTasks = tasks.filter(taskIsActive)
+        .sort((a, b) => Number(b.status === 'waiting') - Number(a.status === 'waiting'));
+      const finishedTasks = tasks.filter((task) => !taskIsActive(task));
+      const errorOf = (response) => (response && response.error) || t('deck.unknownError');
 
       const dispatch = async () => {
         const text = prompt.trim();
@@ -1915,14 +2114,14 @@ window.__ModuleLoader__.load({
           setPrompt('');
           store.showMessage(t('deck.sent'));
         } else {
-          store.showMessage(t('deck.sendFailed', { error: (response && response.error) || 'unknown' }));
+          store.showMessage(t('deck.sendFailed', { error: errorOf(response) }));
         }
       };
 
       const runChainNow = async (chain) => {
         const response = await store.sendAction('runChain', '', '', { chainId: chain.id, input: chainInput });
         if (response !== null && response.ok !== true) {
-          store.showMessage(t('deck.runFailed', { error: (response && response.error) || 'unknown' }));
+          store.showMessage(t('deck.runFailed', { error: errorOf(response) }));
         }
       };
 
@@ -1932,7 +2131,7 @@ window.__ModuleLoader__.load({
           setChainDraft(null);
           store.showMessage(t('deck.saved'));
         } else {
-          store.showMessage(t('deck.sendFailed', { error: (response && response.error) || 'unknown' }));
+          store.showMessage(t('deck.sendFailed', { error: errorOf(response) }));
         }
       };
 
@@ -1955,7 +2154,7 @@ window.__ModuleLoader__.load({
           setAutoDraft(null);
           store.showMessage(t('deck.saved'));
         } else {
-          store.showMessage(t('deck.sendFailed', { error: (response && response.error) || 'unknown' }));
+          store.showMessage(t('deck.sendFailed', { error: errorOf(response) }));
         }
       };
 
@@ -1974,13 +2173,14 @@ window.__ModuleLoader__.load({
             }, CHAIN_TARGETS.map((id) => h('option', { value: id, key: id }, nameOf(id)))),
             chainDraft.steps.length > 1
               ? h('button', {
-                  type: 'button', className: 'ar-btn', key: 'rm', 'aria-label': t('deck.delete'),
+                  type: 'button', className: 'ar-btn', key: 'rm', 'aria-label': t('deck.removeStep', { n: index + 1 }),
                   onClick: () => setChainDraft({ ...chainDraft, steps: chainDraft.steps.filter((_, at) => at !== index) }),
                 }, '−')
               : null,
           ]),
           h('textarea', {
-            value: step.prompt, rows: 2, key: 'ta', placeholder: t('deck.stepPrompt'),
+            className: 'ar-stepPrompt', value: step.prompt, rows: 2, key: 'ta',
+            'aria-label': t('deck.stepPrompt'), placeholder: t('deck.stepPrompt'),
             onChange: (event) => patchStep(index, { prompt: event.target.value }),
           }),
         ])),
@@ -2061,21 +2261,30 @@ window.__ModuleLoader__.load({
       ]);
 
       return h('div', { className: 'ar-deck' }, [
+        h('section', { className: 'ar-deckSection', 'aria-label': t('deck.active'), key: 'active' }, [
+          h('h3', { className: 'ar-crTitle ar-deckHeading', key: 'title' }, [
+            t('deck.active'),
+            h('span', { className: 'ar-deckCount', key: 'count' }, `(${activeTasks.length})`),
+          ]),
+          activeTasks.length === 0
+            ? h('div', { className: 'ar-crEmpty', key: 'empty' }, t('deck.activeEmpty'))
+            : h(TaskRows, { tasks: activeTasks, now, chainOf, nameOf, onOpen, store, key: 'rows' }),
+        ]),
         h('div', { className: 'ar-deckSection', key: 'composer' }, [
-          h('div', { className: 'ar-crTitle', key: 't' }, t('deck.title')),
+          h('h3', { className: 'ar-crTitle ar-deckHeading', key: 't' }, t('deck.title')),
           h('div', { className: 'ar-crHint', key: 'h' }, t('deck.hint')),
           h('div', { className: 'ar-deckComposer', key: 'form' }, [
             h('label', { className: 'ar-crField', key: 'runtime' }, [
               h('span', { key: 's' }, t('deck.runtime')),
               h('select', {
-                value: runtimeId, key: 'sel',
+                value: runtimeId, disabled: busy, key: 'sel',
                 onChange: (event) => setRuntimeId(event.target.value),
               }, targets.map((id) => h('option', { value: id, key: id }, nameOf(id)))),
             ]),
             h('label', { className: 'ar-crField', key: 'prompt' }, [
               h('span', { key: 's' }, t('deck.prompt')),
               h('textarea', {
-                value: prompt, rows: 3, key: 'ta', placeholder: t('deck.prompt'),
+                value: prompt, disabled: busy, rows: 3, key: 'ta', placeholder: t('deck.prompt'),
                 onChange: (event) => setPrompt(event.target.value),
               }),
             ]),
@@ -2090,52 +2299,16 @@ window.__ModuleLoader__.load({
             ]),
           ]),
         ]),
-        h('div', { className: 'ar-deckSection', key: 'tasks' }, [
-          h('div', { className: 'ar-deckBar', key: 'head' }, [
-            h('div', { className: 'ar-crTitle', key: 't' }, t('deck.tasks')),
-            tasks.length > 0
-              ? h('button', {
-                  type: 'button', className: 'ar-btn', key: 'clear',
-                  onClick: () => { void store.sendAction('task.clear', '', '', {}); },
-                }, t('deck.clear'))
-              : null,
-          ]),
-          tasks.length === 0
+        h(DeckFold, { title: t('deck.history'), count: finishedTasks.length, key: 'history' }, [
+          finishedTasks.length === 0
             ? h('div', { className: 'ar-crEmpty', key: 'empty' }, t('deck.tasksEmpty'))
-            : h('div', { className: 'ar-taskList', key: 'list' }, tasks.map((task) => {
-                const chain = task.chainId !== '' ? chainOf(task.chainId) : undefined;
-                const stepTag = chain !== undefined && task.stepIndex >= 0
-                  ? h('span', { className: 'ar-taskChain', key: 'step' },
-                      `${chain.name} · ${t('task.step', { n: task.stepIndex + 1, total: chain.steps.length })}`)
-                  : null;
-                return h('div', { className: 'ar-taskRow', key: task.id }, [
-                  h(RuntimeBadge, { runtimeId: task.runtimeId, key: 'b' }),
-                  h('div', { className: 'ar-taskMain', key: 'main' }, [
-                    h('div', { className: 'ar-taskHead', key: 'head' }, [
-                      h('span', { className: `ar-taskStatus ar-taskStatus--${task.status}`, key: 'st' }, t(`task.${task.status}`)),
-                      stepTag,
-                      h('span', { className: 'ar-taskTime', key: 'time' }, formatRelative(task.createdAt, now)),
-                    ]),
-                    h('div', { className: 'ar-taskPrompt', key: 'p' }, shortTitle(task.prompt, '')),
-                    task.error !== '' && typeof task.error === 'string'
-                      ? h('div', { className: 'ar-taskError', key: 'e' }, task.error)
-                      : null,
-                    task.result !== '' && typeof task.result === 'string'
-                      ? h('div', { className: 'ar-taskResult', key: 'r' }, task.result)
-                      : null,
-                  ]),
-                  task.runtimeId === 'dsh' && typeof task.sessionId === 'string' && task.sessionId !== ''
-                    ? h('button', {
-                        type: 'button', className: 'ar-btn', key: 'open',
-                        onClick: () => { onOpen({ id: 'dsh', name: 'DeepSeek Harness' }, { sessionId: task.sessionId }); },
-                      }, t('deck.openSession'))
-                    : null,
-                ]);
-              })),
+            : h(TaskRows, { tasks: finishedTasks, now, chainOf, nameOf, onOpen, key: 'rows' }),
+          finishedTasks.length > 0 ? h('div', { className: 'ar-deckBar', key: 'actions' }, h('button', {
+            type: 'button', className: 'ar-btn', onClick: () => { void store.sendAction('task.clear', '', '', {}); },
+          }, t('deck.clear'))) : null,
         ]),
-        h('div', { className: 'ar-deckSection', key: 'chains' }, [
+        h(DeckFold, { title: t('deck.chains'), count: chains.length, key: 'chains' }, [
           h('div', { className: 'ar-deckBar', key: 'head' }, [
-            h('div', { className: 'ar-crTitle', key: 't' }, t('deck.chains')),
             h('button', {
               type: 'button', className: 'ar-btn', key: 'new',
               onClick: () => setChainDraft({ id: '', name: '', steps: [{ runtimeId: 'dsh', prompt: '' }] }),
@@ -2149,6 +2322,7 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'ar-deckBar', key: 'inputBar' }, [
                 h('input', {
                   className: 'ar-crInlineInput', value: chainInput, key: 'i', placeholder: t('deck.chainInput'),
+                  'aria-label': t('deck.chainInput'),
                   onChange: (event) => setChainInput(event.target.value),
                 }),
               ])
@@ -2167,9 +2341,8 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'ar-btn', key: 'del', onClick: () => { void deleteChain(chain); } }, t('deck.delete')),
           ]))),
         ]),
-        h('div', { className: 'ar-deckSection', key: 'automations' }, [
+        h(DeckFold, { title: t('deck.automations'), count: automations.length, key: 'automations' }, [
           h('div', { className: 'ar-deckBar', key: 'head' }, [
-            h('div', { className: 'ar-crTitle', key: 't' }, t('deck.automations')),
             h('button', {
               type: 'button', className: 'ar-btn', key: 'new',
               onClick: () => setAutoDraft({
@@ -2219,38 +2392,41 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    function UsageBoard({ runtimes }) {
-      const rows = runtimes.filter((runtime) => runtime.installed === true);
-      const fmt = (value) => formatCredits(value) || '0';
-      const figuresOf = (runtime) => {
-        const credits = creditUseOf(runtime);
-        const usage = usageOf(runtime);
-        const figures = [];
-        if (credits !== null) {
-          figures.push(t('credits.today', { n: fmt(credits.today) }));
-          figures.push(t('credits.week', { n: fmt(credits.week) }));
-          figures.push(t('credits.total', { n: fmt(credits.total) }));
+    function UsageBoard({ runtimes, focusedRuntime }) {
+      const groups = new Map();
+      const noData = [];
+      for (const runtime of runtimes) {
+        if (runtime.installed !== true) continue;
+        const readings = usageGroupsOf(runtime);
+        if (readings.length === 0) noData.push(runtime.name);
+        for (const { id, label, readings: figures } of readings) {
+          if (!groups.has(id)) groups.set(id, { id, label, rows: [] });
+          groups.get(id).rows.push({ runtime, figures });
         }
-        for (const entry of usage) figures.push(`${entry.provider} · ${entry.feature}: ${formatTokens(entry.used)}`);
-        return figures;
-      };
+      }
       return h('div', { className: 'ar-deck' }, [
         h('div', { key: 'head' }, [
-          h('div', { className: 'ar-crTitle', key: 't' }, t('usage.title')),
+          h('h3', { className: 'ar-crTitle ar-deckHeading', key: 't' },
+            focusedRuntime ? t('usage.runtimeTitle', { name: focusedRuntime }) : t('usage.title')),
           h('div', { className: 'ar-crHint', key: 'h' }, t('usage.hint')),
         ]),
-        ...rows.map((runtime) => {
-          const figures = figuresOf(runtime);
-          return h('div', { className: 'ar-usageRow', key: runtime.id }, [
-            h(RuntimeBadge, { runtimeId: runtime.id, key: 'b' }),
+        ...[...groups.values()].map(({ id, label, rows }) => h('section', { className: 'ar-deckSection', 'aria-label': label, key: id }, [
+          h('h4', { className: 'ar-crName ar-deckHeading', key: 'heading' }, label),
+          ...rows.map(({ runtime, figures }) => h('div', { className: 'ar-usageRow', key: runtime.id }, [
+            h('span', { 'aria-hidden': true, key: 'badge' }, h(RuntimeBadge, { runtimeId: runtime.id })),
             h('div', { className: 'ar-usageFigures', key: 'main' }, [
               h('div', { className: 'ar-crName', key: 'n' }, runtime.name),
-              figures.length > 0
-                ? h('div', { className: 'ar-crMeta', key: 'f' }, figures.join(' · '))
-                : h('div', { className: 'ar-crMeta', key: 'f' }, t('usage.none')),
+              h('dl', { className: 'ar-usageReadings', key: 'figures' }, figures.map(({ label: readingLabel, amount }, index) =>
+                h('div', { key: `${readingLabel}:${index}` }, [
+                  h('dt', { key: 'label' }, readingLabel),
+                  h('dd', { key: 'value' }, String(amount)),
+                ]))),
             ]),
-          ]);
-        }),
+          ])),
+        ])),
+        groups.size === 0 ? h('div', { className: 'ar-crEmpty', key: 'empty' }, t('usage.none')) : null,
+        noData.length > 0 && groups.size > 0 ? h('div', { className: 'ar-crHint', key: 'noData' },
+          `${t('usage.noData')}: ${noData.join(' · ')}`) : null,
       ]);
     }
 
@@ -2263,6 +2439,14 @@ window.__ModuleLoader__.load({
       // joined the same switch, and the stored choice survives reloads.
       const [view, setView] = useState(readView);
       const [hexPick, setHexPick] = useState(null);
+      const [hiveMode, setHiveMode] = useState(() => {
+        try { return localStorage.getItem(HIVE_METRIC_KEY) === 'usage' ? 'usage' : 'state'; }
+        catch { return 'state'; }
+      });
+      const writeHiveMode = (mode) => {
+        setHiveMode(mode);
+        try { localStorage.setItem(HIVE_METRIC_KEY, mode); } catch { /* ignore */ }
+      };
       const writeView = (next) => {
         setView(next);
         try {
@@ -2280,6 +2464,8 @@ window.__ModuleLoader__.load({
       const approvals = (Array.isArray(storeState.snapshot.approvals) ? storeState.snapshot.approvals : [])
         .filter((row) => !storeState.dismissed.has(row.approvalId))
         .sort((a, b) => (b.since || 0) - (a.since || 0));
+      const deckApprovalCount = waitingTaskCount(storeState.snapshot.tasks);
+      const pendingCount = approvals.length + deckApprovalCount;
       const installed = runtimes.filter((runtime) => runtime.installed === true);
       const absent = runtimes.filter((runtime) => runtime.installed !== true);
       const ordered = [...installed].sort((a, b) => {
@@ -2368,12 +2554,12 @@ window.__ModuleLoader__.load({
       };
 
       return h('div', { className: 'ar-root' }, [
-        h('style', { dangerouslySetInnerHTML: { __html: CSS }, key: 'style' }),
+        h('style', { dangerouslySetInnerHTML: { __html: CSS + CREDENTIALS_CSS + DECK_CSS }, key: 'style' }),
         h('div', { className: 'ar-header', key: 'header' }, [
           h('div', { className: 'ar-titleBlock', key: 'titleBlock' }, [
             h('span', { className: 'ar-title', key: 'title', role: 'heading', 'aria-level': 2 }, t('panel')),
             h('span', { className: 'ar-meta', key: 'meta' },
-              `${t('header.runtimes', { count: installed.length })} · ${t('header.pending', { count: approvals.length })}${snapshotAge > POLL_MS * 4 ? ` · ${t('header.offline')}` : ''}`),
+              `${t('header.runtimes', { count: installed.length })} · ${t('header.pending', { count: pendingCount })}${snapshotAge > POLL_MS * 4 ? ` · ${t('header.offline')}` : ''}`),
           ]),
           h('div', { className: 'ar-headerActions', key: 'actions' }, [
             ...[['hive', '⬢', 'header.hive'], ['list', '☰', 'header.list'], ['deck', '⚡', 'header.deck'], ['usage', '◔', 'header.usage']]
@@ -2413,52 +2599,63 @@ window.__ModuleLoader__.load({
           storeState.message !== null
             ? h('div', { className: 'ar-message', key: 'message', role: 'status', 'aria-live': 'polite' }, storeState.message)
             : null,
-          h('div', { className: 'ar-stats', key: 'stats' }, [
+          view !== 'deck' ? h('div', { className: 'ar-stats', key: 'stats' }, [
             h('div', { className: 'ar-stat', key: 'running' }, [
               h('div', { className: 'ar-statLabel', key: 'label' }, t('stats.running')),
               h('div', { className: 'ar-statValue ar-statValue--ok', key: 'value' }, String(runningCount)),
             ]),
             h('div', { className: 'ar-stat', key: 'pending' }, [
               h('div', { className: 'ar-statLabel', key: 'label' }, t('stats.pending')),
-              h('div', { className: `ar-statValue${approvals.length > 0 ? ' ar-statValue--warn' : ''}`, key: 'value' }, String(approvals.length)),
+              h('div', { className: `ar-statValue${pendingCount > 0 ? ' ar-statValue--warn' : ''}`, key: 'value' }, String(pendingCount)),
             ]),
             h('div', { className: 'ar-stat', key: 'sessions' }, [
               h('div', { className: 'ar-statLabel', key: 'label' }, t('stats.sessions')),
               h('div', { className: 'ar-statValue', key: 'value' }, String(sessionCount)),
             ]),
-          ]),
+          ]) : null,
           h(ApprovalBanner, {
             key: 'approvals', approvals, now, titleOf,
             onReview: (row) => { void review(row); },
             onDismiss: (row) => storeState.dismiss(row.approvalId),
             onDecide: (row, decision) => { void decide(row, decision); },
           }),
+          view !== 'deck' && deckApprovalCount > 0 ? h('div', { className: 'ar-approval ar-deckBar', key: 'deckApprovals' }, [
+            h('span', { key: 'count' }, t('approval.deckWaiting', { count: deckApprovalCount })),
+            h('button', { type: 'button', className: 'ar-btn', key: 'open', onClick: () => writeView('deck') }, t('approval.openDeck')),
+          ]) : null,
           accessibility === false && approvals.some((row) => row.runtimeId !== 'dsh')
             ? h('div', { className: 'ar-message', key: 'accessibility' }, t('approval.needsAccessibility'))
             : null,
-          ordered.length === 0 && absent.length === 0
+          view !== 'deck' && view !== 'usage' && ordered.length === 0 && absent.length === 0
             ? h('div', { className: 'ar-empty', key: 'empty' }, [
               h('div', { className: 'ar-emptyTitle', key: 'title' }, t('empty.title')),
               h('div', { key: 'body' }, t('empty.body')),
             ])
             : (view === 'hive'
               ? h('div', { className: 'ar-hiveWrap', key: 'hiveWrap' }, [
+                h('div', { className: 'ar-hiveModes', role: 'group', 'aria-label': t('hive.modes'), key: 'modes' },
+                  ['state', 'usage'].map((mode) => h('button', {
+                    type: 'button', className: `ar-btn${hiveMode === mode ? ' ar-btn--primary' : ''}`,
+                    key: mode, 'aria-pressed': hiveMode === mode, onClick: () => writeHiveMode(mode),
+                  }, t(`hive.${mode}`)))),
                 h(Hive, {
-                  key: 'hive', runtimes: [...ordered, ...absent], selectedId: hexPick,
+                  key: 'hive', runtimes: [...ordered, ...absent], selectedId: hexPick, mode: hiveMode,
                   onSelect: (id) => { setHexPick((current) => (current === id ? null : id)); },
                 }),
                 hivePick === null
-                  ? h('div', { className: 'ar-hiveHint', key: 'hint' }, t('hive.hint'))
-                  : (hivePick.id === 'axon'
-                    ? h(AxonCard, { key: hivePick.id, runtime: hivePick, now })
-                    : h(RuntimeCard, {
-                      key: hivePick.id, runtime: hivePick, now,
-                      expanded: hivePick.installed === true,
-                      sessionTitle: titleOf,
-                      onToggle: () => { setHexPick(null); },
-                      onOpen: (target, session) => { void open(target, session); },
-                      onInterrupt: (target, session) => { void interrupt(target, session); },
-                    })),
+                  ? h('div', { className: 'ar-hiveHint', key: 'hint' }, t(hiveMode === 'usage' ? 'hive.usageHint' : 'hive.hint'))
+                  : hiveMode === 'usage'
+                    ? h(UsageBoard, { key: `usage:${hivePick.id}`, runtimes: [hivePick], focusedRuntime: hivePick.name })
+                    : (hivePick.id === 'axon'
+                      ? h(AxonCard, { key: hivePick.id, runtime: hivePick, now })
+                      : h(RuntimeCard, {
+                        key: hivePick.id, runtime: hivePick, now,
+                        expanded: hivePick.installed === true,
+                        sessionTitle: titleOf,
+                        onToggle: () => { setHexPick(null); },
+                        onOpen: (target, session) => { void open(target, session); },
+                        onInterrupt: (target, session) => { void interrupt(target, session); },
+                      })),
               ])
               : view === 'deck'
                 ? h(TaskDeck, {
